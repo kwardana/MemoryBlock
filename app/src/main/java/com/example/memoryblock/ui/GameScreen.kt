@@ -244,6 +244,7 @@ fun GameScreen(
                 isPlayer2Active = state.currentPlayer == 1 && !state.isGameOver,
                 pairsLeft = state.pairsLeft,
                 currentStreak = state.currentStreak,
+                formattedTime = state.formattedTime,
                 isGameOver = state.isGameOver
             )
 
@@ -301,12 +302,12 @@ fun GameScreen(
             state.winner == 1 -> "🏆 P2 menang!"
             else -> "🤝 Seri!"
         }
+        val streakInfo = if (state.bestStreak >= 2) "\nCombo terbaik: ${state.bestStreak}x" else ""
+        val timeInfo = "\nWaktu: ${state.formattedTime}"
         val detail = if (state.isSinglePlayer) {
-            val streakInfo = if (state.bestStreak >= 2) "\nCombo terbaik: ${state.bestStreak}x" else ""
-            "Semua ${state.boardSize.totalPairs} pasangan berhasil ditemukan.$streakInfo"
+            "Semua ${state.boardSize.totalPairs} pasangan berhasil ditemukan.$streakInfo$timeInfo"
         } else {
-            val streakInfo = if (state.bestStreak >= 2) "\nCombo terbaik: ${state.bestStreak}x" else ""
-            "P1: ${state.scores.getOrElse(0) { 0 }} pasangan\nP2: ${state.scores.getOrElse(1) { 0 }} pasangan$streakInfo"
+            "P1: ${state.scores.getOrElse(0) { 0 }} pasangan\nP2: ${state.scores.getOrElse(1) { 0 }} pasangan$streakInfo$timeInfo"
         }
         AlertDialog(
             onDismissRequest = {},
@@ -398,14 +399,15 @@ private fun CompactScoreStrip(
     isPlayer2Active: Boolean,
     pairsLeft: Int,
     currentStreak: Int,
+    formattedTime: String,
     isGameOver: Boolean
 ) {
     val turnText = when {
-        isGameOver -> "Permainan selesai"
-        isSinglePlayer -> "Mode Single Player • Sisa $pairsLeft"
-        isPlayer1Active -> "Giliran P1 • Sisa $pairsLeft"
-        isPlayer2Active -> "Giliran P2 • Sisa $pairsLeft"
-        else -> "Menunggu giliran"
+        isGameOver -> "Selesai • $formattedTime"
+        isSinglePlayer -> "Single • Sisa $pairsLeft • $formattedTime"
+        isPlayer1Active -> "Giliran P1 • Sisa $pairsLeft • $formattedTime"
+        isPlayer2Active -> "Giliran P2 • Sisa $pairsLeft • $formattedTime"
+        else -> "Menunggu • $formattedTime"
     }
 
     val p1 = player1Score.coerceAtLeast(0)
@@ -446,7 +448,7 @@ private fun CompactScoreStrip(
                         color = Player1Color
                     )
                     Text(
-                        text = "Sisa pasangan: $pairsLeft",
+                        text = "Sisa $pairsLeft • $formattedTime",
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1

@@ -128,6 +128,13 @@ sealed interface GameEvent {
     data object OpenLeaderboard : GameEvent
 }
 
+fun formatElapsedTime(seconds: Int): String {
+    val safeSeconds = seconds.coerceAtLeast(0)
+    val minutes = safeSeconds / 60
+    val secs = safeSeconds % 60
+    return String.format(java.util.Locale.US, "%02d:%02d", minutes, secs)
+}
+
 data class GameUiState(
     val gameMode: GameMode = GameMode.LOCAL_DUAL,
     val boardSize: BoardSize = BoardSize.S4X6,
@@ -136,6 +143,7 @@ data class GameUiState(
     val scores: List<Int> = listOf(0, 0),
     val streaks: List<Int> = listOf(0, 0),
     val bestStreak: Int = 0,
+    val elapsedSeconds: Int = 0,
     val firstSelected: Int? = null,
     val isInputLocked: Boolean = false,
     val isGameOver: Boolean = false,
@@ -153,6 +161,9 @@ data class GameUiState(
     val currentStreak: Int
         get() = if (isSinglePlayer) streaks.firstOrNull() ?: 0
         else streaks.getOrElse(currentPlayer) { 0 }
+
+    val formattedTime: String
+        get() = formatElapsedTime(elapsedSeconds)
 
     val winner: Int?
         get() {

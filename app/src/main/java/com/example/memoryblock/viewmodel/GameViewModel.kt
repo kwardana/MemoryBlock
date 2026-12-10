@@ -38,6 +38,7 @@ class GameViewModel(
 
     private var matchRecordedForCurrentGame = false
     private var roomObserverJob: Job? = null
+    private var timerJob: Job? = null
 
     init {
         viewModelScope.launch {
@@ -61,6 +62,25 @@ class GameViewModel(
             }
         }
         newGame(mode = GameMode.LOCAL_DUAL, size = BoardSize.S4X6)
+    }
+
+    private fun startRoundTimer() {
+        timerJob?.cancel()
+        timerJob = viewModelScope.launch {
+            while (true) {
+                delay(1000L)
+                val cur = _state.value
+                if (cur.isGameOver) {
+                    break
+                }
+                _state.update { it.copy(elapsedSeconds = it.elapsedSeconds + 1) }
+            }
+        }
+    }
+
+    private fun stopRoundTimer() {
+        timerJob?.cancel()
+        timerJob = null
     }
 
     fun updateNickname(newName: String) {
@@ -104,6 +124,7 @@ class GameViewModel(
                 scores = initialScores,
                 streaks = initialStreaks,
                 bestStreak = 0,
+                elapsedSeconds = 0,
                 stats = cur.stats,
                 roomCode = if (mode == GameMode.ONLINE_DUAL) cur.roomCode else null,
                 onlineStatusMessage = if (mode == GameMode.TUTORIAL_SINGLE) {
@@ -111,6 +132,7 @@ class GameViewModel(
                 } else null
             )
         }
+        startRoundTimer()
         if (mode == GameMode.ONLINE_DUAL && _state.value.roomCode != null) {
             syncOnlineState()
         }
@@ -153,12 +175,14 @@ class GameViewModel(
                             scores = defaultScores,
                             streaks = defaultStreaks,
                             bestStreak = 0,
+                            elapsedSeconds = 0,
                             stats = cur.stats,
                             roomCode = code,
                             isConnectingOnline = false,
                             onlineStatusMessage = "Room aktif: $code. Bagikan kode ke Pemain 2."
                         )
                     }
+                    startRoundTimer()
                     observeOnlineRoom(code)
                 }
                 .onFailure { err ->
@@ -200,6 +224,7 @@ class GameViewModel(
                             scores = room.scores,
                             streaks = listOf(0, 0),
                             bestStreak = 0,
+                            elapsedSeconds = 0,
                             firstSelected = room.firstSelected,
                             isInputLocked = room.isInputLocked,
                             isGameOver = room.isGameOver,
@@ -207,6 +232,11 @@ class GameViewModel(
                             isConnectingOnline = false,
                             onlineStatusMessage = "Terhubung ke room $code (${room.playerCount}/2 pemain)."
                         )
+                    }
+                    if (room.isGameOver) {
+                        stopRoundTimer()
+                    } else {
+                        startRoundTimer()
                     }
                     observeOnlineRoom(code)
                 }
@@ -226,6 +256,9 @@ class GameViewModel(
         roomObserverJob?.cancel()
         roomObserverJob = viewModelScope.launch {
             repo.observeRoom(code).collect { room ->
+                if (room.isGameOver) {
+                    stopRoundTimer()
+                }
                 _state.update { cur ->
                     _leaderboard.value = refreshLeaderboard(cur.stats, room.scores, _playerName.value)
                     cur.copy(
@@ -320,6 +353,9 @@ class GameViewModel(
             val maxActiveStreak = (updatedStreaks.maxOrNull() ?: 0).coerceAtLeast(s.bestStreak)
 
             val over = matched.all { it.isMatched }
+            if (over) {
+                stopRoundTimer()
+            }
             val nextState = s.copy(
                 cards = matched,
                 scores = updatedScores,
@@ -424,6 +460,7 @@ class GameViewModel(
         mapIndexed { idx, c -> if (idx == i) f(c) else c }
 
     override fun onCleared() {
+        stopRoundTimer()
         roomObserverJob?.cancel()
         super.onCleared()
     }
