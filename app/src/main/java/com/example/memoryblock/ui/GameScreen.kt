@@ -1,0 +1,690 @@
+package com.example.memoryblock.ui
+
+import android.app.Application
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.memoryblock.model.BoardSize
+import com.example.memoryblock.model.GameEvent
+import com.example.memoryblock.model.GameMode
+import com.example.memoryblock.model.PlayerStats
+import com.example.memoryblock.ui.components.GameBoard
+import com.example.memoryblock.ui.components.LeaderboardDialog
+import com.example.memoryblock.ui.theme.Player1Color
+import com.example.memoryblock.ui.theme.Player2Color
+import com.example.memoryblock.viewmodel.GameViewModel
+import com.example.memoryblock.viewmodel.GameViewModelFactory
+import java.util.Locale
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun GameScreen(
+    vm: GameViewModel = viewModel(
+        factory = GameViewModelFactory(
+            LocalContext.current.applicationContext as Application
+        )
+    )
+) {
+    val state by vm.state.collectAsStateWithLifecycle()
+    val leaderboard by vm.leaderboard.collectAsStateWithLifecycle()
+    val haptic = LocalHapticFeedback.current
+    var showStats by remember { mutableStateOf(false) }
+    var showOnlineDialog by remember { mutableStateOf(false) }
+    var showLeaderboardDialog by remember { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) {
+        vm.events.collect { e ->
+            when (e) {
+                GameEvent.MATCH -> haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                GameEvent.MISMATCH -> haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                GameEvent.OPEN_LEADERBOARD -> showLeaderboardDialog = true
+            }
+        }
+    }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.surface
+                ),
+                navigationIcon = {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        modifier = Modifier.padding(start = 6.dp)
+                    ) {
+                        SizeMenu(
+                            current = state.boardSize,
+                            onSelect = { selectedSize -> vm.newGame(size = selectedSize) }
+                        )
+                        ModeToolbarMenu(
+                            currentMode = state.gameMode,
+                            onSelectMode = { mode ->
+                                vm.selectGameMode(mode)
+                                if (mode == GameMode.ONLINE_DUAL) {
+                                    showOnlineDialog = true
+                                }
+                            }
+                        )
+                    }
+                },
+                title = {
+                    Text(
+                        text = "Memory Block",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(start = 4.dp)
+                    )
+                },
+                actions = {
+                    IconButton(
+                        onClick = { showStats = true },
+                        modifier = Modifier.size(36.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Info,
+                            contentDescription = "Statistik",
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                    IconButton(
+                        onClick = { vm.newGame() },
+                        modifier = Modifier.size(36.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Refresh,
+                            contentDescription = "Restart",
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+            )
+        }
+    ) { padding ->
+        Column(
+            modifier = Modifier
+                .padding(padding)
+                .fillMaxSize()
+                .padding(horizontal = 8.dp, vertical = 4.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            state.onlineStatusMessage?.let { status ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 4.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = status,
+                        style = MaterialTheme.typography.labelSmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (state.gameMode == GameMode.ONLINE_DUAL) {
+                        TextButton(
+                            onClick = { showOnlineDialog = true },
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                            modifier = Modifier.height(24.dp)
+                        ) {
+                            Text(
+                                text = state.roomCode ?: "Atur Room",
+                                style = MaterialTheme.typography.labelSmall
+                            )
+                        }
+                    }
+                }
+            }
+
+            CompactScoreStrip(
+                isSinglePlayer = state.isSinglePlayer,
+                player1Score = state.scores.getOrElse(0) { 0 },
+                player2Score = state.scores.getOrElse(1) { 0 },
+                isPlayer1Active = state.currentPlayer == 0 && !state.isGameOver,
+                isPlayer2Active = state.currentPlayer == 1 && !state.isGameOver,
+                pairsLeft = state.pairsLeft,
+                isGameOver = state.isGameOver
+            )
+
+            GameBoard(
+                state = state,
+                onCardClick = vm::onCardClicked,
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+            )
+        }
+    }
+
+    if (showOnlineDialog) {
+        OnlineRoomDialog(
+            currentRoomCode = state.roomCode,
+            isConnecting = state.isConnectingOnline,
+            statusMessage = state.onlineStatusMessage,
+            onCreateRoom = {
+                vm.createOnlineRoom(state.boardSize)
+            },
+            onJoinRoom = { roomInput ->
+                vm.joinOnlineRoom(roomInput)
+                showOnlineDialog = false
+            },
+            onDismiss = { showOnlineDialog = false }
+        )
+    }
+
+    if (showStats) {
+        StatsDialog(
+            stats = state.stats,
+            onReset = { vm.resetStats() },
+            onDismiss = { showStats = false }
+        )
+    }
+
+    if (showLeaderboardDialog) {
+        LeaderboardDialog(
+            leaderboard = leaderboard,
+            onPlayAgain = {
+                showLeaderboardDialog = false
+                vm.playAgain()
+            },
+            onOk = {
+                showLeaderboardDialog = false
+            }
+        )
+    } else if (state.isGameOver) {
+        val result = when {
+            state.isSinglePlayer -> "🎉 Latihan Selesai!"
+            state.winner == 0 -> "🏆 P1 menang!"
+            state.winner == 1 -> "🏆 P2 menang!"
+            else -> "🤝 Seri!"
+        }
+        val detail = if (state.isSinglePlayer) {
+            "Semua ${state.boardSize.totalPairs} pasangan berhasil ditemukan."
+        } else {
+            "P1: ${state.scores.getOrElse(0) { 0 }} pasangan\nP2: ${state.scores.getOrElse(1) { 0 }} pasangan"
+        }
+        AlertDialog(
+            onDismissRequest = {},
+            title = { Text(result) },
+            text = { Text(detail) },
+            confirmButton = { Button(onClick = { vm.newGame() }) { Text("Main Lagi") } }
+        )
+    }
+}
+
+@Composable
+private fun CompactScoreStrip(
+    isSinglePlayer: Boolean,
+    player1Score: Int,
+    player2Score: Int,
+    isPlayer1Active: Boolean,
+    isPlayer2Active: Boolean,
+    pairsLeft: Int,
+    isGameOver: Boolean
+) {
+    val turnText = when {
+        isGameOver -> "Permainan selesai"
+        isSinglePlayer -> "Mode Tutorial • Sisa $pairsLeft"
+        isPlayer1Active -> "Giliran P1 • Sisa $pairsLeft"
+        isPlayer2Active -> "Giliran P2 • Sisa $pairsLeft"
+        else -> "Menunggu giliran"
+    }
+
+    val p1 = player1Score.coerceAtLeast(0)
+    val p2 = player2Score.coerceAtLeast(0)
+    val totalScore = p1 + p2
+
+    val targetBlueFraction = when {
+        totalScore == 0 -> 0.5f
+        else -> p1.toFloat() / totalScore.toFloat()
+    }.coerceIn(0f, 1f)
+
+    val animatedBlueFraction by animateFloatAsState(
+        targetValue = targetBlueFraction,
+        label = "scoreBarBlueFraction"
+    )
+    val animatedRedFraction = (1f - animatedBlueFraction).coerceAtLeast(0f)
+
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            if (isSinglePlayer) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    CompactPlayerBadge(
+                        label = "P1",
+                        score = p1,
+                        isActive = !isGameOver,
+                        color = Player1Color
+                    )
+                    Text(
+                        text = "Sisa pasangan: $pairsLeft",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1
+                    )
+                }
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Surface(
+                        shape = CircleShape,
+                        color = if (isPlayer1Active) Color(0xFF1C1F26) else Color.LightGray.copy(alpha = 0.6f),
+                        border = BorderStroke(1.5.dp, Color(0xFF1C1F26)),
+                        modifier = Modifier.size(11.dp)
+                    ) {}
+
+                    CompactPlayerBadge(
+                        label = "P1",
+                        score = p1,
+                        isActive = isPlayer1Active,
+                        color = Player1Color,
+                        modifier = Modifier.weight(1f)
+                    )
+
+                    CompactPlayerBadge(
+                        label = "P2",
+                        score = p2,
+                        isActive = isPlayer2Active,
+                        color = Player2Color,
+                        modifier = Modifier.weight(1f)
+                    )
+
+                    Surface(
+                        shape = CircleShape,
+                        color = if (isPlayer2Active) Color(0xFFFBC02D) else Color.LightGray.copy(alpha = 0.6f),
+                        border = BorderStroke(1.5.dp, Color(0xFF5D4037)),
+                        modifier = Modifier.size(11.dp)
+                    ) {}
+                }
+            }
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(22.dp)
+                    .clip(CircleShape)
+                    .background(Color(0xFF141118))
+                    .border(1.5.dp, Color(0xFF2E2936), CircleShape)
+            ) {
+                if (isSinglePlayer) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(Player1Color)
+                    )
+                } else if (totalScore == 0) {
+                    Row(modifier = Modifier.fillMaxSize()) {
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                                .background(Player1Color.copy(alpha = 0.55f))
+                        )
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                                .background(Player2Color.copy(alpha = 0.55f))
+                        )
+                    }
+                } else {
+                    Row(modifier = Modifier.fillMaxSize()) {
+                        if (animatedBlueFraction > 0.001f) {
+                            Box(
+                                modifier = Modifier
+                                    .weight(animatedBlueFraction)
+                                    .fillMaxHeight()
+                                    .background(
+                                        Brush.horizontalGradient(
+                                            colors = listOf(
+                                                Player1Color.copy(alpha = 0.88f),
+                                                Player1Color
+                                            )
+                                        )
+                                    )
+                            )
+                        }
+                        if (animatedRedFraction > 0.001f) {
+                            Box(
+                                modifier = Modifier
+                                    .weight(animatedRedFraction)
+                                    .fillMaxHeight()
+                                    .background(
+                                        Brush.horizontalGradient(
+                                            colors = listOf(
+                                                Player2Color,
+                                                Player2Color.copy(alpha = 0.88f)
+                                            )
+                                        )
+                                    )
+                            )
+                        }
+                    }
+                }
+
+                Text(
+                    text = turnText,
+                    color = Color.White,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                    fontStyle = FontStyle.Italic,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .padding(horizontal = 10.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun CompactPlayerBadge(
+    label: String,
+    score: Int,
+    isActive: Boolean,
+    color: Color,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        shape = RoundedCornerShape(9.dp),
+        color = if (isActive) color else color.copy(alpha = 0.68f),
+        border = BorderStroke(
+            width = if (isActive) 1.5.dp else 1.dp,
+            color = if (isActive) Color.White else color.copy(alpha = 0.4f)
+        ),
+        shadowElevation = if (isActive) 2.dp else 0.dp,
+        modifier = modifier.height(32.dp)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = label,
+                color = Color.White,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.ExtraBold,
+                fontStyle = FontStyle.Italic,
+                maxLines = 1
+            )
+            Text(
+                text = score.toString().padStart(2, '0'),
+                color = Color.White,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Black,
+                fontStyle = FontStyle.Italic,
+                maxLines = 1
+            )
+        }
+    }
+}
+
+@Composable
+private fun ModeToolbarMenu(
+    currentMode: GameMode,
+    onSelectMode: (GameMode) -> Unit
+) {
+    var expanded by remember { mutableStateOf(false) }
+    val currentLabel = when (currentMode) {
+        GameMode.TUTORIAL_SINGLE -> "Tutorial"
+        GameMode.LOCAL_DUAL -> "1 HP (2P)"
+        GameMode.ONLINE_DUAL -> "Online"
+    }
+
+    Box {
+        Surface(
+            onClick = { expanded = true },
+            shape = RoundedCornerShape(8.dp),
+            color = MaterialTheme.colorScheme.secondaryContainer,
+            modifier = Modifier.height(30.dp)
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(
+                    text = currentLabel,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Icon(
+                    imageVector = Icons.Default.ArrowDropDown,
+                    contentDescription = "Pilih mode",
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+        }
+
+        DropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false }
+        ) {
+            GameMode.entries.forEach { mode ->
+                val label = when (mode) {
+                    GameMode.TUTORIAL_SINGLE -> "Tutorial"
+                    GameMode.LOCAL_DUAL -> "1 HP (2P)"
+                    GameMode.ONLINE_DUAL -> "Online"
+                }
+                DropdownMenuItem(
+                    text = { Text(label) },
+                    onClick = {
+                        expanded = false
+                        onSelectMode(mode)
+                    }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SizeMenu(
+    current: BoardSize,
+    onSelect: (BoardSize) -> Unit
+) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        Surface(
+            onClick = { open = true },
+            shape = RoundedCornerShape(8.dp),
+            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+            modifier = Modifier.height(30.dp)
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(
+                    text = current.label,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1
+                )
+                Icon(
+                    imageVector = Icons.Default.ArrowDropDown,
+                    contentDescription = "Pilih ukuran papan",
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+        }
+        DropdownMenu(
+            expanded = open,
+            onDismissRequest = { open = false }
+        ) {
+            BoardSize.entries.forEach { sizeOption ->
+                DropdownMenuItem(
+                    text = { Text("Papan ${sizeOption.label}") },
+                    onClick = {
+                        open = false
+                        onSelect(sizeOption)
+                    }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun OnlineRoomDialog(
+    currentRoomCode: String?,
+    isConnecting: Boolean,
+    statusMessage: String?,
+    onCreateRoom: () -> Unit,
+    onJoinRoom: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var inputCode by remember(currentRoomCode) { mutableStateOf(currentRoomCode ?: "") }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Multiplayer Online") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("Buat room baru atau masukkan kode room untuk bermain dengan P2 lewat internet.")
+                OutlinedTextField(
+                    value = inputCode,
+                    onValueChange = { inputCode = it.uppercase() },
+                    label = { Text("Kode Room") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                if (!currentRoomCode.isNullOrBlank()) {
+                    Text("Room aktif: $currentRoomCode", fontWeight = FontWeight.Bold)
+                }
+                if (!statusMessage.isNullOrBlank()) {
+                    Text(statusMessage, style = MaterialTheme.typography.bodySmall)
+                }
+                if (isConnecting) {
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                }
+            }
+        },
+        dismissButton = {
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                TextButton(onClick = onDismiss) { Text("Tutup") }
+                TextButton(onClick = onCreateRoom, enabled = !isConnecting) { Text("Buat Room") }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onJoinRoom(inputCode) },
+                enabled = !isConnecting && inputCode.isNotBlank()
+            ) {
+                Text("Gabung")
+            }
+        }
+    )
+}
+
+@Composable
+private fun StatsDialog(
+    stats: PlayerStats,
+    onReset: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val p1Rate = String.format(Locale.US, "%.1f%%", stats.player1WinRate)
+    val p2Rate = String.format(Locale.US, "%.1f%%", stats.player2WinRate)
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Statistik Permainan") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Total pertandingan: ${stats.totalGames}", fontWeight = FontWeight.SemiBold)
+                HorizontalDivider()
+                Text("P1 menang: ${stats.player1Wins} ($p1Rate)")
+                Text("P2 menang: ${stats.player2Wins} ($p2Rate)")
+                Text("Seri: ${stats.draws}")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onReset) { Text("Reset") }
+        },
+        confirmButton = {
+            Button(onClick = onDismiss) { Text("Tutup") }
+        }
+    )
+}

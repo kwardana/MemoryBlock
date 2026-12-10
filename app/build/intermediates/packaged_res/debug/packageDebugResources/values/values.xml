@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Memory Block</string>
+    <string name="gcm_defaultSenderId" translatable="false">1045233260285</string>
+    <string name="google_api_key" translatable="false">AIzaSyBufFTcVVXgKEZBdvwmBG6G2AH0aaqdyr4</string>
+    <string name="google_app_id" translatable="false">1:1045233260285:android:0fc7696415de6e9cc01094</string>
+    <string name="google_crash_reporting_api_key" translatable="false">AIzaSyBufFTcVVXgKEZBdvwmBG6G2AH0aaqdyr4</string>
+    <string name="google_storage_bucket" translatable="false">memoryblock-20432.firebasestorage.app</string>
+    <string name="project_id" translatable="false">memoryblock-20432</string>
+    <style name="Theme.MemoryBlock" parent="android:Theme.Material.Light.NoActionBar"/>
+</resources>
