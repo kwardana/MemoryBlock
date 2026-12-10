@@ -122,12 +122,20 @@ fun buildLeaderboardRows(
     return topTen to currentDeviceItem
 }
 
+sealed interface GameEvent {
+    data class Match(val streak: Int) : GameEvent
+    data object Mismatch : GameEvent
+    data object OpenLeaderboard : GameEvent
+}
+
 data class GameUiState(
     val gameMode: GameMode = GameMode.LOCAL_DUAL,
     val boardSize: BoardSize = BoardSize.S4X6,
     val cards: List<MemoryCard> = emptyList(),
     val currentPlayer: Int = 0,
     val scores: List<Int> = listOf(0, 0),
+    val streaks: List<Int> = listOf(0, 0),
+    val bestStreak: Int = 0,
     val firstSelected: Int? = null,
     val isInputLocked: Boolean = false,
     val isGameOver: Boolean = false,
@@ -136,15 +144,25 @@ data class GameUiState(
     val isConnectingOnline: Boolean = false,
     val onlineStatusMessage: String? = null
 ) {
-    val isSinglePlayer: Boolean get() = gameMode == GameMode.TUTORIAL_SINGLE
-    val pairsFound get() = scores.sum()
-    val pairsLeft get() = boardSize.totalPairs - pairsFound
+    val isSinglePlayer: Boolean
+        get() = gameMode == GameMode.TUTORIAL_SINGLE
 
-    val winner: Int? get() = when {
-        scores.getOrElse(0) { 0 } > scores.getOrElse(1) { 0 } -> 0
-        scores.getOrElse(1) { 0 } > scores.getOrElse(0) { 0 } -> 1
-        else -> null
-    }
+    val pairsLeft: Int
+        get() = cards.count { !it.isMatched } / 2
+
+    val currentStreak: Int
+        get() = if (isSinglePlayer) streaks.firstOrNull() ?: 0
+        else streaks.getOrElse(currentPlayer) { 0 }
+
+    val winner: Int?
+        get() {
+            if (isSinglePlayer || !isGameOver) return null
+            val p1 = scores.getOrElse(0) { 0 }
+            val p2 = scores.getOrElse(1) { 0 }
+            return when {
+                p1 > p2 -> 0
+                p2 > p1 -> 1
+                else -> null
+            }
+        }
 }
-
-enum class GameEvent { MATCH, MISMATCH, OPEN_LEADERBOARD }

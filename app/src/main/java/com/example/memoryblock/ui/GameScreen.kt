@@ -1,6 +1,9 @@
 package com.example.memoryblock.ui
 
 import android.app.Application
+import android.media.AudioAttributes
+import android.media.AudioFormat
+import android.media.AudioTrack
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -19,6 +22,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.VolumeOff
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Refresh
@@ -51,8 +56,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -69,7 +76,11 @@ import com.example.memoryblock.ui.theme.Player1Color
 import com.example.memoryblock.ui.theme.Player2Color
 import com.example.memoryblock.viewmodel.GameViewModel
 import com.example.memoryblock.viewmodel.GameViewModelFactory
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.util.Locale
+import kotlin.math.PI
+import kotlin.math.sin
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -81,8 +92,11 @@ fun GameScreen(
     )
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
+    val playerName by vm.playerName.collectAsStateWithLifecycle()
     val leaderboard by vm.leaderboard.collectAsStateWithLifecycle()
     val haptic = LocalHapticFeedback.current
+    val soundPlayer = remember { StreakSoundPlayer() }
+    var isMuted by remember { mutableStateOf(false) }
     var showStats by remember { mutableStateOf(false) }
     var showOnlineDialog by remember { mutableStateOf(false) }
     var showLeaderboardDialog by remember { mutableStateOf(false) }
@@ -90,9 +104,19 @@ fun GameScreen(
     LaunchedEffect(Unit) {
         vm.events.collect { e ->
             when (e) {
-                GameEvent.MATCH -> haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                GameEvent.MISMATCH -> haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                GameEvent.OPEN_LEADERBOARD -> showLeaderboardDialog = true
+                is GameEvent.Match -> {
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    if (!isMuted) {
+                        soundPlayer.playMatchStreak(e.streak)
+                    }
+                }
+                GameEvent.Mismatch -> {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    if (!isMuted) {
+                        soundPlayer.playMismatch()
+                    }
+                }
+                GameEvent.OpenLeaderboard -> showLeaderboardDialog = true
             }
         }
     }
@@ -128,31 +152,47 @@ fun GameScreen(
                     Text(
                         text = "Memory Block",
                         style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
+                        softWrap = false,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(start = 4.dp)
+                        modifier = Modifier.padding(start = 2.dp)
                     )
                 },
                 actions = {
                     IconButton(
+                        onClick = { isMuted = !isMuted },
+                        modifier = Modifier.size(34.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (isMuted) {
+                                Icons.AutoMirrored.Filled.VolumeOff
+                            } else {
+                                Icons.AutoMirrored.Filled.VolumeUp
+                            },
+                            contentDescription = if (isMuted) "Nyalakan suara" else "Bisukan suara",
+                            modifier = Modifier.size(19.dp)
+                        )
+                    }
+                    IconButton(
                         onClick = { showStats = true },
-                        modifier = Modifier.size(36.dp)
+                        modifier = Modifier.size(34.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Default.Info,
                             contentDescription = "Statistik",
-                            modifier = Modifier.size(20.dp)
+                            modifier = Modifier.size(19.dp)
                         )
                     }
                     IconButton(
                         onClick = { vm.newGame() },
-                        modifier = Modifier.size(36.dp)
+                        modifier = Modifier.size(34.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Default.Refresh,
                             contentDescription = "Restart",
-                            modifier = Modifier.size(20.dp)
+                            modifier = Modifier.size(19.dp)
                         )
                     }
                 }
@@ -203,6 +243,7 @@ fun GameScreen(
                 isPlayer1Active = state.currentPlayer == 0 && !state.isGameOver,
                 isPlayer2Active = state.currentPlayer == 1 && !state.isGameOver,
                 pairsLeft = state.pairsLeft,
+                currentStreak = state.currentStreak,
                 isGameOver = state.isGameOver
             )
 
@@ -243,6 +284,8 @@ fun GameScreen(
     if (showLeaderboardDialog) {
         LeaderboardDialog(
             leaderboard = leaderboard,
+            currentNickname = playerName,
+            onUpdateNickname = vm::updateNickname,
             onPlayAgain = {
                 showLeaderboardDialog = false
                 vm.playAgain()
@@ -259,9 +302,11 @@ fun GameScreen(
             else -> "🤝 Seri!"
         }
         val detail = if (state.isSinglePlayer) {
-            "Semua ${state.boardSize.totalPairs} pasangan berhasil ditemukan."
+            val streakInfo = if (state.bestStreak >= 2) "\nCombo terbaik: ${state.bestStreak}x" else ""
+            "Semua ${state.boardSize.totalPairs} pasangan berhasil ditemukan.$streakInfo"
         } else {
-            "P1: ${state.scores.getOrElse(0) { 0 }} pasangan\nP2: ${state.scores.getOrElse(1) { 0 }} pasangan"
+            val streakInfo = if (state.bestStreak >= 2) "\nCombo terbaik: ${state.bestStreak}x" else ""
+            "P1: ${state.scores.getOrElse(0) { 0 }} pasangan\nP2: ${state.scores.getOrElse(1) { 0 }} pasangan$streakInfo"
         }
         AlertDialog(
             onDismissRequest = {},
@@ -269,6 +314,78 @@ fun GameScreen(
             text = { Text(detail) },
             confirmButton = { Button(onClick = { vm.newGame() }) { Text("Main Lagi") } }
         )
+    }
+}
+
+private class StreakSoundPlayer {
+    private val sampleRate = 22050
+
+    // Do (C5), Re (D5), Mi (E5), Fa (F5), Sol (G5), La (A5), Si (B5), Do' (C6)
+    private val scaleNotesHz = listOf(
+        523.25,
+        587.33,
+        659.25,
+        698.46,
+        783.99,
+        880.00,
+        987.77,
+        1046.50
+    )
+
+    suspend fun playMatchStreak(streak: Int) = withContext(Dispatchers.Default) {
+        val noteIndex = (streak.coerceAtLeast(1) - 1).coerceIn(0, scaleNotesHz.lastIndex)
+        val freq = scaleNotesHz[noteIndex]
+        playTone(freqHz = freq, durationMs = 155, amplitude = 0.28)
+    }
+
+    suspend fun playMismatch() = withContext(Dispatchers.Default) {
+        playTone(freqHz = 220.0, durationMs = 180, amplitude = 0.22)
+    }
+
+    private fun playTone(freqHz: Double, durationMs: Int, amplitude: Double) {
+        val numSamples = ((sampleRate * durationMs) / 1000.0).toInt().coerceAtLeast(1)
+        val samples = ShortArray(numSamples)
+        val fadeSamples = (numSamples * 0.15f).toInt().coerceAtLeast(1)
+
+        for (i in 0 until numSamples) {
+            val angle = 2.0 * PI * i * freqHz / sampleRate
+            val envelope = when {
+                i < fadeSamples -> i.toDouble() / fadeSamples.toDouble()
+                i > numSamples - fadeSamples -> (numSamples - i).toDouble() / fadeSamples.toDouble()
+                else -> 1.0
+            }
+            val value = sin(angle) * amplitude * envelope
+            samples[i] = (value * Short.MAX_VALUE).toInt()
+                .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
+                .toShort()
+        }
+
+        val track = AudioTrack.Builder()
+            .setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_GAME)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                    .build()
+            )
+            .setAudioFormat(
+                AudioFormat.Builder()
+                    .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                    .setSampleRate(sampleRate)
+                    .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                    .build()
+            )
+            .setBufferSizeInBytes(samples.size * Short.SIZE_BYTES)
+            .setTransferMode(AudioTrack.MODE_STATIC)
+            .build()
+
+        try {
+            track.write(samples, 0, samples.size)
+            track.play()
+            Thread.sleep((durationMs + 25).toLong())
+        } finally {
+            track.stop()
+            track.release()
+        }
     }
 }
 
@@ -280,11 +397,12 @@ private fun CompactScoreStrip(
     isPlayer1Active: Boolean,
     isPlayer2Active: Boolean,
     pairsLeft: Int,
+    currentStreak: Int,
     isGameOver: Boolean
 ) {
     val turnText = when {
         isGameOver -> "Permainan selesai"
-        isSinglePlayer -> "Mode Tutorial • Sisa $pairsLeft"
+        isSinglePlayer -> "Mode Single Player • Sisa $pairsLeft"
         isPlayer1Active -> "Giliran P1 • Sisa $pairsLeft"
         isPlayer2Active -> "Giliran P2 • Sisa $pairsLeft"
         else -> "Menunggu giliran"
@@ -446,8 +564,27 @@ private fun CompactScoreStrip(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier
                         .align(Alignment.Center)
-                        .padding(horizontal = 10.dp)
+                        .padding(horizontal = 48.dp)
                 )
+
+                if (!isGameOver && currentStreak >= 2) {
+                    Surface(
+                        shape = CircleShape,
+                        color = Color(0xFFFF9800),
+                        modifier = Modifier
+                            .align(Alignment.CenterEnd)
+                            .padding(end = 6.dp)
+                    ) {
+                        Text(
+                            text = "${currentStreak}x",
+                            color = Color.White,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Black,
+                            maxLines = 1,
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                        )
+                    }
+                }
             }
         }
     }
@@ -505,20 +642,21 @@ private fun ModeToolbarMenu(
 ) {
     var expanded by remember { mutableStateOf(false) }
     val currentLabel = when (currentMode) {
-        GameMode.TUTORIAL_SINGLE -> "Tutorial"
-        GameMode.LOCAL_DUAL -> "1 HP (2P)"
+        GameMode.TUTORIAL_SINGLE -> "Single Player"
+        GameMode.LOCAL_DUAL -> "Dual Player"
         GameMode.ONLINE_DUAL -> "Online"
     }
 
     Box {
         Surface(
             onClick = { expanded = true },
-            shape = RoundedCornerShape(8.dp),
-            color = MaterialTheme.colorScheme.secondaryContainer,
-            modifier = Modifier.height(30.dp)
+            shape = RoundedCornerShape(9.dp),
+            color = Color(0xFFEAE2F8),
+            border = BorderStroke(1.dp, Color(0xFFD2C4EC)),
+            modifier = Modifier.height(28.dp)
         ) {
             Row(
-                modifier = Modifier.padding(horizontal = 8.dp),
+                modifier = Modifier.padding(horizontal = 7.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(2.dp)
             ) {
@@ -526,13 +664,16 @@ private fun ModeToolbarMenu(
                     text = currentLabel,
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.SemiBold,
+                    color = Color(0xFF2B1E4A),
                     maxLines = 1,
+                    softWrap = false,
                     overflow = TextOverflow.Ellipsis
                 )
                 Icon(
                     imageVector = Icons.Default.ArrowDropDown,
                     contentDescription = "Pilih mode",
-                    modifier = Modifier.size(16.dp)
+                    tint = Color(0xFF4A347A),
+                    modifier = Modifier.size(15.dp)
                 )
             }
         }
@@ -543,8 +684,8 @@ private fun ModeToolbarMenu(
         ) {
             GameMode.entries.forEach { mode ->
                 val label = when (mode) {
-                    GameMode.TUTORIAL_SINGLE -> "Tutorial"
-                    GameMode.LOCAL_DUAL -> "1 HP (2P)"
+                    GameMode.TUTORIAL_SINGLE -> "Single Player"
+                    GameMode.LOCAL_DUAL -> "Dual Player"
                     GameMode.ONLINE_DUAL -> "Online"
                 }
                 DropdownMenuItem(
@@ -568,12 +709,13 @@ private fun SizeMenu(
     Box {
         Surface(
             onClick = { open = true },
-            shape = RoundedCornerShape(8.dp),
-            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
-            modifier = Modifier.height(30.dp)
+            shape = RoundedCornerShape(9.dp),
+            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.75f),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            modifier = Modifier.height(28.dp)
         ) {
             Row(
-                modifier = Modifier.padding(horizontal = 8.dp),
+                modifier = Modifier.padding(horizontal = 7.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(2.dp)
             ) {
@@ -581,12 +723,15 @@ private fun SizeMenu(
                     text = current.label,
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.SemiBold,
-                    maxLines = 1
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    softWrap = false
                 )
                 Icon(
                     imageVector = Icons.Default.ArrowDropDown,
                     contentDescription = "Pilih ukuran papan",
-                    modifier = Modifier.size(16.dp)
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(15.dp)
                 )
             }
         }
@@ -616,6 +761,8 @@ private fun OnlineRoomDialog(
     onJoinRoom: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val clipboard = LocalClipboardManager.current
+    var copied by remember(currentRoomCode) { mutableStateOf(false) }
     var inputCode by remember(currentRoomCode) { mutableStateOf(currentRoomCode ?: "") }
 
     AlertDialog(
@@ -632,7 +779,26 @@ private fun OnlineRoomDialog(
                     modifier = Modifier.fillMaxWidth()
                 )
                 if (!currentRoomCode.isNullOrBlank()) {
-                    Text("Room aktif: $currentRoomCode", fontWeight = FontWeight.Bold)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Room aktif: $currentRoomCode",
+                            fontWeight = FontWeight.Bold,
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                        TextButton(
+                            onClick = {
+                                clipboard.setText(AnnotatedString(currentRoomCode))
+                                copied = true
+                            },
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                        ) {
+                            Text(if (copied) "Tersalin" else "Salin Kode")
+                        }
+                    }
                 }
                 if (!statusMessage.isNullOrBlank()) {
                     Text(statusMessage, style = MaterialTheme.typography.bodySmall)

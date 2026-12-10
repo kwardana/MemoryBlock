@@ -8,18 +8,30 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -43,9 +55,13 @@ private val SecondaryInk = Color(0xFF5A5266)
 @Composable
 fun LeaderboardDialog(
     leaderboard: LeaderboardUiModel,
+    currentNickname: String = "",
+    onUpdateNickname: (String) -> Unit = {},
     onPlayAgain: () -> Unit,
     onOk: () -> Unit
 ) {
+    var showEditNickname by remember { mutableStateOf(false) }
+
     Dialog(onDismissRequest = onOk) {
         Surface(
             shape = RoundedCornerShape(26.dp),
@@ -60,12 +76,49 @@ fun LeaderboardDialog(
                     .padding(horizontal = 20.dp, vertical = 22.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Text(
-                    text = "Leaderboard Online",
-                    style = MaterialTheme.typography.headlineSmall,
-                    fontWeight = FontWeight.Bold,
-                    color = PrimaryInk
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Leaderboard Online",
+                            style = MaterialTheme.typography.headlineSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = PrimaryInk
+                        )
+                        if (currentNickname.isNotBlank()) {
+                            Text(
+                                text = "Nama kamu: $currentNickname",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = SecondaryInk,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+
+                    TextButton(
+                        onClick = { showEditNickname = true },
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Edit,
+                            contentDescription = "Ubah nickname",
+                            tint = AccentPurple,
+                            modifier = Modifier
+                                .size(16.dp)
+                                .padding(end = 2.dp)
+                        )
+                        Text(
+                            text = "Ganti Nama",
+                            color = AccentPurple,
+                            fontWeight = FontWeight.SemiBold,
+                            style = MaterialTheme.typography.labelLarge
+                        )
+                    }
+                }
 
                 if (leaderboard.topTen.isEmpty()) {
                     Text(
@@ -84,7 +137,12 @@ fun LeaderboardDialog(
                         items(leaderboard.topTen, key = { it.entry.id }) { item ->
                             LeaderboardRow(
                                 ranked = item,
-                                highlightDevice = item.entry.isCurrentDevice
+                                highlightDevice = item.entry.isCurrentDevice,
+                                onEditClick = if (item.entry.isCurrentDevice) {
+                                    { showEditNickname = true }
+                                } else {
+                                    null
+                                }
                             )
                         }
                     }
@@ -101,7 +159,8 @@ fun LeaderboardDialog(
                     )
                     LeaderboardRow(
                         ranked = devicePlayer,
-                        highlightDevice = true
+                        highlightDevice = true,
+                        onEditClick = { showEditNickname = true }
                     )
                 }
 
@@ -144,12 +203,78 @@ fun LeaderboardDialog(
             }
         }
     }
+
+    if (showEditNickname) {
+        NicknameEditDialog(
+            initialNickname = currentNickname.ifBlank {
+                leaderboard.currentDevicePlayer?.entry?.name ?: "Pemain_0000"
+            },
+            onDismiss = { showEditNickname = false },
+            onSave = { newNick ->
+                onUpdateNickname(newNick)
+                showEditNickname = false
+            }
+        )
+    }
+}
+
+@Composable
+private fun NicknameEditDialog(
+    initialNickname: String,
+    onDismiss: () -> Unit,
+    onSave: (String) -> Unit
+) {
+    var draft by remember(initialNickname) { mutableStateOf(initialNickname) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(
+                text = "Nickname Pemain",
+                fontWeight = FontWeight.Bold,
+                color = PrimaryInk
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "Opsional (3–16 karakter). Kosongkan atau simpan untuk memakai nama otomatis/tersimpan.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = SecondaryInk
+                )
+                OutlinedTextField(
+                    value = draft,
+                    onValueChange = { draft = it.take(16) },
+                    label = { Text("Nickname") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Batal", color = SecondaryInk)
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onSave(draft) },
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = AccentPurple,
+                    contentColor = Color.White
+                )
+            ) {
+                Text("Simpan")
+            }
+        }
+    )
 }
 
 @Composable
 private fun LeaderboardRow(
     ranked: RankedPlayer,
-    highlightDevice: Boolean
+    highlightDevice: Boolean,
+    onEditClick: (() -> Unit)?
 ) {
     val winRateText = String.format(Locale.US, "%.1f%%", ranked.entry.effectiveWinRate)
     val rawRateText = String.format(Locale.US, "%.0f%%", ranked.entry.rawWinRate)
@@ -184,14 +309,33 @@ private fun LeaderboardRow(
             )
 
             Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = displayName,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = PrimaryInk,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text(
+                        text = displayName,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = PrimaryInk,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    if (onEditClick != null) {
+                        IconButton(
+                            onClick = onEditClick,
+                            modifier = Modifier.size(22.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Edit,
+                                contentDescription = "Edit nickname",
+                                tint = AccentPurple,
+                                modifier = Modifier.size(14.dp)
+                            )
+                        }
+                    }
+                }
                 Text(
                     text = "${ranked.entry.wins}M / ${ranked.entry.played} Main • WR asli $rawRateText",
                     fontSize = 12.sp,

@@ -8,6 +8,7 @@ import androidx.lifecycle.viewModelScope
 import com.example.memoryblock.data.StatsRepository
 import com.example.memoryblock.model.*
 import com.example.memoryblock.network.FirebaseOnlineGameRepository
+import com.example.memoryblock.network.LeaderboardRepository
 import com.example.memoryblock.network.OnlineGameRepository
 import com.example.memoryblock.network.OnlineRoomState
 import kotlinx.coroutines.Job
@@ -21,9 +22,13 @@ class GameViewModel(
 ) : AndroidViewModel(application) {
 
     private val statsRepository = StatsRepository(application.applicationContext)
+    private val leaderboardRepository = LeaderboardRepository(application.applicationContext)
 
     private val _state = MutableStateFlow(GameUiState())
     val state: StateFlow<GameUiState> = _state.asStateFlow()
+
+    private val _playerName = MutableStateFlow("Pemain_0000")
+    val playerName: StateFlow<String> = _playerName.asStateFlow()
 
     private val _leaderboard = MutableStateFlow(LeaderboardUiModel())
     val leaderboard: StateFlow<LeaderboardUiModel> = _leaderboard.asStateFlow()
@@ -36,14 +41,35 @@ class GameViewModel(
 
     init {
         viewModelScope.launch {
+            val initialName = leaderboardRepository.getOrCreateNickname()
+            _playerName.value = initialName
+            _leaderboard.value = refreshLeaderboard(_state.value.stats, _state.value.scores, initialName)
+        }
+        viewModelScope.launch {
+            leaderboardRepository.nicknameFlow.collect { name ->
+                _playerName.value = name
+                val cur = _state.value
+                _leaderboard.value = refreshLeaderboard(cur.stats, cur.scores, name)
+            }
+        }
+        viewModelScope.launch {
             statsRepository.statsFlow.collect { latestStats ->
                 _state.update { cur ->
-                    _leaderboard.value = refreshLeaderboard(latestStats, cur.scores)
+                    _leaderboard.value = refreshLeaderboard(latestStats, cur.scores, _playerName.value)
                     cur.copy(stats = latestStats)
                 }
             }
         }
         newGame(mode = GameMode.LOCAL_DUAL, size = BoardSize.S4X6)
+    }
+
+    fun updateNickname(newName: String) {
+        viewModelScope.launch {
+            val savedName = leaderboardRepository.updateNickname(newName)
+            _playerName.value = savedName
+            val cur = _state.value
+            _leaderboard.value = refreshLeaderboard(cur.stats, cur.scores, savedName)
+        }
     }
 
     fun selectGameMode(mode: GameMode) {
@@ -68,17 +94,20 @@ class GameViewModel(
         matchRecordedForCurrentGame = false
         _state.update { cur ->
             val initialScores = if (mode == GameMode.TUTORIAL_SINGLE) listOf(0) else listOf(0, 0)
-            _leaderboard.value = refreshLeaderboard(cur.stats, initialScores)
+            val initialStreaks = if (mode == GameMode.TUTORIAL_SINGLE) listOf(0) else listOf(0, 0)
+            _leaderboard.value = refreshLeaderboard(cur.stats, initialScores, _playerName.value)
             GameUiState(
                 gameMode = mode,
                 boardSize = size,
                 cards = cards,
                 currentPlayer = 0,
                 scores = initialScores,
+                streaks = initialStreaks,
+                bestStreak = 0,
                 stats = cur.stats,
                 roomCode = if (mode == GameMode.ONLINE_DUAL) cur.roomCode else null,
                 onlineStatusMessage = if (mode == GameMode.TUTORIAL_SINGLE) {
-                    "Mode Tutorial: Cocokkan semua pasangan kartu secara mandiri."
+                    "Mode Single Player: Cocokkan semua pasangan kartu secara mandiri."
                 } else null
             )
         }
@@ -114,13 +143,16 @@ class GameViewModel(
                 .onSuccess { code ->
                     matchRecordedForCurrentGame = false
                     val defaultScores = listOf(0, 0)
+                    val defaultStreaks = listOf(0, 0)
                     _state.update { cur ->
-                        _leaderboard.value = refreshLeaderboard(cur.stats, defaultScores)
+                        _leaderboard.value = refreshLeaderboard(cur.stats, defaultScores, _playerName.value)
                         GameUiState(
                             gameMode = GameMode.ONLINE_DUAL,
                             boardSize = size,
                             cards = cards,
                             scores = defaultScores,
+                            streaks = defaultStreaks,
+                            bestStreak = 0,
                             stats = cur.stats,
                             roomCode = code,
                             isConnectingOnline = false,
@@ -159,13 +191,15 @@ class GameViewModel(
                 .onSuccess { room ->
                     matchRecordedForCurrentGame = false
                     _state.update { cur ->
-                        _leaderboard.value = refreshLeaderboard(cur.stats, room.scores)
+                        _leaderboard.value = refreshLeaderboard(cur.stats, room.scores, _playerName.value)
                         cur.copy(
                             gameMode = GameMode.ONLINE_DUAL,
                             boardSize = room.boardSize,
                             cards = room.cards,
                             currentPlayer = room.currentPlayer,
                             scores = room.scores,
+                            streaks = listOf(0, 0),
+                            bestStreak = 0,
                             firstSelected = room.firstSelected,
                             isInputLocked = room.isInputLocked,
                             isGameOver = room.isGameOver,
@@ -193,7 +227,7 @@ class GameViewModel(
         roomObserverJob = viewModelScope.launch {
             repo.observeRoom(code).collect { room ->
                 _state.update { cur ->
-                    _leaderboard.value = refreshLeaderboard(cur.stats, room.scores)
+                    _leaderboard.value = refreshLeaderboard(cur.stats, room.scores, _playerName.value)
                     cur.copy(
                         boardSize = room.boardSize,
                         cards = room.cards,
@@ -212,10 +246,16 @@ class GameViewModel(
                         room.scores.getOrElse(1) { 0 } > room.scores.getOrElse(0) { 0 } -> 1
                         else -> null
                     }
+                    val currentNick = _playerName.value
                     launch {
                         statsRepository.recordMatchResult(roomWinner)
+                        leaderboardRepository.recordOnlineMatchResult(
+                            localPlayerIndex = 0,
+                            winnerIndex = roomWinner,
+                            playerLabel = currentNick
+                        )
                     }
-                    _events.tryEmit(GameEvent.OPEN_LEADERBOARD)
+                    _events.tryEmit(GameEvent.OpenLeaderboard)
                 }
             }
         }
@@ -266,20 +306,31 @@ class GameViewModel(
             val matched = flipped
                 .updated(first) { it.copy(isMatched = true) }
                 .updated(index) { it.copy(isMatched = true) }
-            val updatedScores = s.scores.toMutableList().apply {
-                val scoreIdx = if (s.isSinglePlayer) 0 else s.currentPlayer.coerceIn(0, lastIndex)
-                this[scoreIdx] = this[scoreIdx] + 1
+
+            val scoreIdx = if (s.isSinglePlayer) 0 else s.currentPlayer.coerceIn(0, s.scores.lastIndex)
+            val updatedScores: MutableList<Int> = s.scores.toMutableList().apply {
+                if (scoreIdx in indices) this[scoreIdx] = this[scoreIdx] + 1
             }
+
+            val streakIdx = if (s.isSinglePlayer) 0 else s.currentPlayer.coerceIn(0, s.streaks.lastIndex)
+            val updatedStreaks: MutableList<Int> = s.streaks.toMutableList().apply {
+                if (streakIdx in indices) this[streakIdx] = this[streakIdx] + 1
+            }
+            val currentPlayerStreak = updatedStreaks.getOrElse(streakIdx) { 1 }
+            val maxActiveStreak = (updatedStreaks.maxOrNull() ?: 0).coerceAtLeast(s.bestStreak)
+
             val over = matched.all { it.isMatched }
             val nextState = s.copy(
                 cards = matched,
                 scores = updatedScores,
+                streaks = updatedStreaks,
+                bestStreak = maxActiveStreak,
                 firstSelected = null,
                 isGameOver = over
             )
-            _leaderboard.value = refreshLeaderboard(s.stats, updatedScores)
+            _leaderboard.value = refreshLeaderboard(s.stats, updatedScores, _playerName.value)
             _state.value = nextState
-            _events.tryEmit(GameEvent.MATCH)
+            _events.tryEmit(GameEvent.Match(streak = currentPlayerStreak))
             syncOnlineState()
 
             if (over && !matchRecordedForCurrentGame) {
@@ -289,13 +340,22 @@ class GameViewModel(
                     viewModelScope.launch {
                         statsRepository.recordMatchResult(winnerIndex)
                     }
-                    _events.tryEmit(GameEvent.OPEN_LEADERBOARD)
+                    _events.tryEmit(GameEvent.OpenLeaderboard)
                 }
             }
         } else {
             val actingPlayer = s.currentPlayer
-            _state.value = s.copy(cards = flipped, firstSelected = null, isInputLocked = true)
-            _events.tryEmit(GameEvent.MISMATCH)
+            val resetIdx = if (s.isSinglePlayer) 0 else actingPlayer.coerceIn(0, s.streaks.lastIndex)
+            val resetStreaks: MutableList<Int> = s.streaks.toMutableList().apply {
+                if (resetIdx in indices) this[resetIdx] = 0
+            }
+            _state.value = s.copy(
+                cards = flipped,
+                streaks = resetStreaks,
+                firstSelected = null,
+                isInputLocked = true
+            )
+            _events.tryEmit(GameEvent.Mismatch)
             syncOnlineState()
             viewModelScope.launch {
                 delay(MISMATCH_DELAY_MS)
@@ -317,12 +377,16 @@ class GameViewModel(
         }
     }
 
-    private fun refreshLeaderboard(stats: PlayerStats, scores: List<Int>): LeaderboardUiModel {
+    private fun refreshLeaderboard(
+        stats: PlayerStats,
+        scores: List<Int>,
+        currentNick: String
+    ): LeaderboardUiModel {
         val played = stats.totalGames.coerceAtLeast(1)
         val entries = listOf(
             LeaderboardEntry(
                 id = "current_device",
-                name = "Pemain HP Ini",
+                name = currentNick,
                 played = played,
                 wins = stats.player1Wins + scores.getOrElse(0) { 0 },
                 draws = stats.draws,
