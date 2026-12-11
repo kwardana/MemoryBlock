@@ -25,6 +25,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.EmojiEvents
+import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.AlertDialog
@@ -67,15 +69,20 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.memoryblock.model.BoardSize
+import com.example.memoryblock.model.CompetitionEngine
 import com.example.memoryblock.model.GameEvent
 import com.example.memoryblock.model.GameMode
 import com.example.memoryblock.model.PlayerStats
 import com.example.memoryblock.ui.components.GameBoard
+import com.example.memoryblock.ui.components.GroupCompetitionDialog
 import com.example.memoryblock.ui.components.LeaderboardDialog
+import com.example.memoryblock.ui.components.TeamBattleDialog
 import com.example.memoryblock.ui.theme.Player1Color
 import com.example.memoryblock.ui.theme.Player2Color
 import com.example.memoryblock.viewmodel.GameViewModel
 import com.example.memoryblock.viewmodel.GameViewModelFactory
+import com.example.memoryblock.viewmodel.GroupCompetitionController
+import com.example.memoryblock.viewmodel.TeamBattleController
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.util.Locale
@@ -92,6 +99,11 @@ fun GameScreen(
     )
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
+    val turnLimitSeconds = 15
+    var turnSecondsLeft by remember { mutableStateOf(turnLimitSeconds) }
+
+    val p1Score = state.scores.getOrElse(0) { 0 }
+    val p2Score = state.scores.getOrElse(1) { 0 }
     val playerName by vm.playerName.collectAsStateWithLifecycle()
     val leaderboard by vm.leaderboard.collectAsStateWithLifecycle()
     val haptic = LocalHapticFeedback.current
@@ -100,6 +112,40 @@ fun GameScreen(
     var showStats by remember { mutableStateOf(false) }
     var showOnlineDialog by remember { mutableStateOf(false) }
     var showLeaderboardDialog by remember { mutableStateOf(false) }
+
+    val competitionController = remember { GroupCompetitionController() }
+    val competitionState by competitionController.state.collectAsStateWithLifecycle()
+
+    val teamBattleController = remember { TeamBattleController() }
+    val teamBattleState by teamBattleController.state.collectAsStateWithLifecycle()
+
+    var showCompetitionMenu by remember { mutableStateOf(false) }
+    var showGroupCompetitionDialog by remember { mutableStateOf(false) }
+    var showTeamBattleDialog by remember { mutableStateOf(false) }
+
+    LaunchedEffect(state.currentPlayer, p1Score, p2Score, state.isGameOver, state.boardSize) {
+        turnSecondsLeft = turnLimitSeconds
+    }
+
+// Hitung mundur per 1 detik selama permainan aktif
+    LaunchedEffect(state.currentPlayer, p1Score, p2Score, state.isGameOver) {
+        if (state.isGameOver) return@LaunchedEffect
+        while (turnSecondsLeft > 0) {
+            kotlinx.coroutines.delay(1000L)
+            turnSecondsLeft = (turnSecondsLeft - 1).coerceAtLeast(0)
+        }
+        if (!state.isGameOver) {
+            vm.onTurnTimeout()
+        }
+    }
+
+    LaunchedEffect(playerName, state.stats, state.bestStreak) {
+        competitionController.syncLocalPlayer(
+            nickname = playerName,
+            stats = state.stats,
+            bestStreak = state.bestStreak
+        )
+    }
 
     LaunchedEffect(Unit) {
         vm.events.collect { e ->
@@ -161,6 +207,61 @@ fun GameScreen(
                     )
                 },
                 actions = {
+                    Box {
+                        IconButton(
+                            onClick = { showCompetitionMenu = true },
+                            modifier = Modifier.size(34.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.EmojiEvents,
+                                contentDescription = "Menu Kompetisi",
+                                modifier = Modifier.size(19.dp)
+                            )
+                        }
+
+                        DropdownMenu(
+                            expanded = showCompetitionMenu,
+                            onDismissRequest = { showCompetitionMenu = false }
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text("Kompetisi Grup (1/2 Liga)") },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Default.EmojiEvents,
+                                        contentDescription = null
+                                    )
+                                },
+                                onClick = {
+                                    showCompetitionMenu = false
+                                    showGroupCompetitionDialog = true
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Team Battle (5v5)") },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Default.Groups,
+                                        contentDescription = null
+                                    )
+                                },
+                                onClick = {
+                                    showCompetitionMenu = false
+                                    val score = CompetitionEngine.calculateSkillScore(
+                                        state.stats,
+                                        state.bestStreak
+                                    )
+                                    val div = CompetitionEngine.resolveDivision(score)
+                                    teamBattleController.startNewTeamBattle(
+                                        division = div,
+                                        localNickname = playerName,
+                                        localSkillScore = score
+                                    )
+                                    showTeamBattleDialog = true
+                                }
+                            )
+                        }
+                    }
+
                     IconButton(
                         onClick = { isMuted = !isMuted },
                         modifier = Modifier.size(34.dp)
@@ -236,6 +337,8 @@ fun GameScreen(
                 }
             }
 
+            val formattedTurnCountdown = String.format(Locale.US, "00:%02d", turnSecondsLeft)
+
             CompactScoreStrip(
                 isSinglePlayer = state.isSinglePlayer,
                 player1Score = state.scores.getOrElse(0) { 0 },
@@ -256,6 +359,46 @@ fun GameScreen(
                     .fillMaxWidth()
             )
         }
+    }
+
+    if (showGroupCompetitionDialog) {
+        GroupCompetitionDialog(
+            uiState = competitionState,
+            onJoinSlot = competitionController::acceptLocalInvite,
+            onFillSlots = competitionController::fillRemainingSlotsAutomatically,
+            onRecordSampleWinA = { fixture ->
+                competitionController.recordMatchResult(fixture.matchId, scoreA = 2, scoreB = 0)
+            },
+            onRecordSampleDraw = { fixture ->
+                competitionController.recordMatchResult(fixture.matchId, scoreA = 1, scoreB = 1)
+            },
+            onResetSampleGroup = { competitionController.initializeSampleCompetition() },
+            onDismiss = { showGroupCompetitionDialog = false }
+        )
+    }
+
+    if (showTeamBattleDialog) {
+        TeamBattleDialog(
+            uiState = teamBattleState,
+            onSwapOrder = teamBattleController::swapTeamAOrder,
+            onLockLineup = teamBattleController::lockTeamALineup,
+            onRecordWinA = { slotNum ->
+                teamBattleController.recordSlotResult(slotNumber = slotNum, scoreA = 1, scoreB = 0)
+            },
+            onRecordWinB = { slotNum ->
+                teamBattleController.recordSlotResult(slotNumber = slotNum, scoreA = 0, scoreB = 1)
+            },
+            onResetBattle = {
+                val score = CompetitionEngine.calculateSkillScore(state.stats, state.bestStreak)
+                val div = CompetitionEngine.resolveDivision(score)
+                teamBattleController.startNewTeamBattle(
+                    division = div,
+                    localNickname = playerName,
+                    localSkillScore = score
+                )
+            },
+            onDismiss = { showTeamBattleDialog = false }
+        )
     }
 
     if (showOnlineDialog) {

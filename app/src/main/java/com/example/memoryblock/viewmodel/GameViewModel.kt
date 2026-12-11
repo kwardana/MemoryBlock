@@ -64,6 +64,23 @@ class GameViewModel(
         newGame(mode = GameMode.LOCAL_DUAL, size = BoardSize.S4X6)
     }
 
+    fun onTurnTimeout() {
+        val cur = _state.value
+        if (cur.isGameOver) return
+
+        // Tutup kartu yang mungkin baru terbuka 1 buah
+        val closedCards = cur.cards.map { card ->
+            if (card.isFaceUp && !card.isMatched) card.copy(isFaceUp = false) else card
+        }
+
+        val nextPlayer = if (cur.isSinglePlayer) 0 else (1 - cur.currentPlayer)
+
+        _state.value = cur.copy(
+            cards = closedCards,
+            currentPlayer = nextPlayer
+        )
+    }
+
     private fun startRoundTimer() {
         timerJob?.cancel()
         timerJob = viewModelScope.launch {
