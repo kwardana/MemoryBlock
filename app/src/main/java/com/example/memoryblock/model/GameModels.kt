@@ -1,5 +1,6 @@
 package com.example.memoryblock.model
 
+import java.util.Locale
 import kotlin.math.sqrt
 
 object CardImages {
@@ -132,7 +133,7 @@ fun formatElapsedTime(seconds: Int): String {
     val safeSeconds = seconds.coerceAtLeast(0)
     val minutes = safeSeconds / 60
     val secs = safeSeconds % 60
-    return String.format(java.util.Locale.US, "%02d:%02d", minutes, secs)
+    return String.format(Locale.US, "%02d:%02d", minutes, secs)
 }
 
 data class GameUiState(

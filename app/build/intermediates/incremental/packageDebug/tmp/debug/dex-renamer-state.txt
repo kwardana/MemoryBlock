@@ -1,4 +1,4 @@
-#Thu Dec 10 17:15:52 WIB 2026
+#Fri Dec 11 09:58:49 WIB 2026
 base.0=D\:\\Tutorial\\android\\studio\\MemoryBlock\\app\\build\\intermediates\\dex\\debug\\mergeExtDexDebug\\classes.dex
 base.1=D\:\\Tutorial\\android\\studio\\MemoryBlock\\app\\build\\intermediates\\dex\\debug\\mergeProjectDexDebug\\0\\classes.dex
 base.2=D\:\\Tutorial\\android\\studio\\MemoryBlock\\app\\build\\intermediates\\dex\\debug\\mergeProjectDexDebug\\15\\classes.dex
