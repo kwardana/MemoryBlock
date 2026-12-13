@@ -4,51 +4,56 @@ import android.app.Application
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
-import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Leaderboard
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Smartphone
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -66,6 +71,7 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.memoryblock.model.BoardSize
@@ -76,7 +82,7 @@ import com.example.memoryblock.model.PlayerStats
 import com.example.memoryblock.ui.components.GameBoard
 import com.example.memoryblock.ui.components.GroupCompetitionDialog
 import com.example.memoryblock.ui.components.LeaderboardDialog
-import com.example.memoryblock.ui.components.TeamBattleDialog
+import com.example.memoryblock.ui.components.TeamBattleOutstandingScreen
 import com.example.memoryblock.ui.theme.Player1Color
 import com.example.memoryblock.ui.theme.Player2Color
 import com.example.memoryblock.viewmodel.GameViewModel
@@ -84,12 +90,38 @@ import com.example.memoryblock.viewmodel.GameViewModelFactory
 import com.example.memoryblock.viewmodel.GroupCompetitionController
 import com.example.memoryblock.viewmodel.TeamBattleController
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.sin
 
-@OptIn(ExperimentalMaterial3Api::class)
+private enum class ActiveToolbarMenu {
+    NONE,
+    SINGLE_DEVICE,
+    MULTIPLAYER_COMPETITION
+}
+
+private enum class HierarchySubAction {
+    SINGLE_PLAYER,
+    DUAL_PLAYER,
+    DUAL_PLAYER_ONLINE,
+    COMPETITION,
+    TEAM_BATTLE
+}
+
+private data class PendingModeSwitch(
+    val action: HierarchySubAction,
+    val cols: Int,
+    val rows: Int
+)
+
+private val MATRIX_OPTIONS: List<Pair<Int, Int>> = listOf(
+    6 to 6,
+    6 to 7,
+    6 to 8
+)
+
 @Composable
 fun GameScreen(
     vm: GameViewModel = viewModel(
@@ -100,10 +132,9 @@ fun GameScreen(
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
     val turnLimitSeconds = 15
-    var turnSecondsLeft by remember { mutableStateOf(turnLimitSeconds) }
+    var turnSecondsLeft by remember { mutableIntStateOf(turnLimitSeconds) }
+    var turnResetKey by remember { mutableIntStateOf(0) }
 
-    val p1Score = state.scores.getOrElse(0) { 0 }
-    val p2Score = state.scores.getOrElse(1) { 0 }
     val playerName by vm.playerName.collectAsStateWithLifecycle()
     val leaderboard by vm.leaderboard.collectAsStateWithLifecycle()
     val haptic = LocalHapticFeedback.current
@@ -119,23 +150,122 @@ fun GameScreen(
     val teamBattleController = remember { TeamBattleController() }
     val teamBattleState by teamBattleController.state.collectAsStateWithLifecycle()
 
-    var showCompetitionMenu by remember { mutableStateOf(false) }
+    var activeMenu by remember { mutableStateOf(ActiveToolbarMenu.NONE) }
     var showGroupCompetitionDialog by remember { mutableStateOf(false) }
-    var showTeamBattleDialog by remember { mutableStateOf(false) }
+    var showTeamBattleOutstandingScreen by remember { mutableStateOf(false) }
+    var pendingSwitch by remember { mutableStateOf<PendingModeSwitch?>(null) }
 
-    LaunchedEffect(state.currentPlayer, p1Score, p2Score, state.isGameOver, state.boardSize) {
-        turnSecondsLeft = turnLimitSeconds
+    val activeRoomCode = if (state.gameMode == GameMode.ONLINE_DUAL) state.roomCode else null
+    val isSingleDeviceActive = state.gameMode == GameMode.TUTORIAL_SINGLE || state.gameMode == GameMode.LOCAL_DUAL
+    val isMultiplayerCompetitionActive = !isSingleDeviceActive
+
+    fun resolveBoardSize(colsDim: Int, rowsDim: Int): BoardSize {
+        val targetPairs = (colsDim * rowsDim) / 2
+        return BoardSize.entries.firstOrNull {
+            (it.columns == colsDim && it.rows == rowsDim) ||
+                    (it.rows == colsDim && it.columns == rowsDim)
+        } ?: BoardSize.entries.firstOrNull {
+            it.totalPairs == targetPairs
+        } ?: BoardSize.entries.first()
     }
 
-// Hitung mundur per 1 detik selama permainan aktif
-    LaunchedEffect(state.currentPlayer, p1Score, p2Score, state.isGameOver) {
+    fun ensureTeamBattleInitialized() {
+        if (teamBattleState.match == null) {
+            val score = CompetitionEngine.calculateSkillScore(state.stats, state.bestStreak)
+            val div = CompetitionEngine.resolveDivision(score)
+            teamBattleController.startNewTeamBattle(
+                division = div,
+                localNickname = playerName,
+                localSkillScore = score
+            )
+        }
+    }
+
+    fun executeHierarchySelection(
+        action: HierarchySubAction,
+        cols: Int,
+        rows: Int
+    ) {
+        activeMenu = ActiveToolbarMenu.NONE
+        pendingSwitch = null
+        val matchedBoardSize = resolveBoardSize(cols, rows)
+
+        when (action) {
+            HierarchySubAction.SINGLE_PLAYER -> {
+                turnResetKey++
+                vm.startHierarchyGame(mode = GameMode.TUTORIAL_SINGLE, size = matchedBoardSize)
+            }
+
+            HierarchySubAction.DUAL_PLAYER -> {
+                turnResetKey++
+                vm.startHierarchyGame(mode = GameMode.LOCAL_DUAL, size = matchedBoardSize)
+            }
+
+            HierarchySubAction.DUAL_PLAYER_ONLINE -> {
+                turnResetKey++
+                vm.startHierarchyGame(mode = GameMode.ONLINE_DUAL, size = matchedBoardSize)
+                showOnlineDialog = true
+            }
+
+            HierarchySubAction.COMPETITION -> {
+                turnResetKey++
+                vm.newGame(size = matchedBoardSize, mode = state.gameMode)
+                showGroupCompetitionDialog = true
+            }
+
+            HierarchySubAction.TEAM_BATTLE -> {
+                turnResetKey++
+                vm.newGame(size = matchedBoardSize, mode = state.gameMode)
+                val score = CompetitionEngine.calculateSkillScore(state.stats, state.bestStreak)
+                val div = CompetitionEngine.resolveDivision(score)
+                teamBattleController.startNewTeamBattle(
+                    division = div,
+                    localNickname = playerName,
+                    localSkillScore = score
+                )
+                showTeamBattleOutstandingScreen = true
+            }
+        }
+    }
+
+    fun hasMeaningfulProgress(): Boolean {
+        if (state.isGameOver) return false
+        val totalScored = state.scores.sum()
+        val elapsedSeconds = turnLimitSeconds - turnSecondsLeft
+        return totalScored > 0 || elapsedSeconds >= 5
+    }
+
+    fun requestHierarchySelection(
+        action: HierarchySubAction,
+        cols: Int,
+        rows: Int
+    ) {
+        activeMenu = ActiveToolbarMenu.NONE
+        if (hasMeaningfulProgress()) {
+            pendingSwitch = PendingModeSwitch(action = action, cols = cols, rows = rows)
+        } else {
+            executeHierarchySelection(action = action, cols = cols, rows = rows)
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            soundPlayer.release()
+        }
+    }
+
+    LaunchedEffect(state.currentPlayer, state.isGameOver, state.boardSize, turnResetKey) {
+        turnSecondsLeft = turnLimitSeconds
         if (state.isGameOver) return@LaunchedEffect
+
         while (turnSecondsLeft > 0) {
-            kotlinx.coroutines.delay(1000L)
+            delay(1000L)
             turnSecondsLeft = (turnSecondsLeft - 1).coerceAtLeast(0)
         }
+
         if (!state.isGameOver) {
             vm.onTurnTimeout()
+            turnResetKey++
         }
     }
 
@@ -151,6 +281,7 @@ fun GameScreen(
         vm.events.collect { e ->
             when (e) {
                 is GameEvent.Match -> {
+                    turnResetKey++
                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                     if (!isMuted) {
                         soundPlayer.playMatchStreak(e.streak)
@@ -167,177 +298,88 @@ fun GameScreen(
         }
     }
 
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface
-                ),
-                navigationIcon = {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        modifier = Modifier.padding(start = 6.dp)
-                    ) {
-                        SizeMenu(
-                            current = state.boardSize,
-                            onSelect = { selectedSize -> vm.newGame(size = selectedSize) }
-                        )
-                        ModeToolbarMenu(
-                            currentMode = state.gameMode,
-                            onSelectMode = { mode ->
-                                vm.selectGameMode(mode)
-                                if (mode == GameMode.ONLINE_DUAL) {
-                                    showOnlineDialog = true
-                                }
-                            }
-                        )
-                    }
-                },
-                title = {
-                    Text(
-                        text = "Memory Block",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.ExtraBold,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        softWrap = false,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(start = 2.dp)
-                    )
-                },
-                actions = {
-                    Box {
-                        IconButton(
-                            onClick = { showCompetitionMenu = true },
-                            modifier = Modifier.size(34.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.EmojiEvents,
-                                contentDescription = "Menu Kompetisi",
-                                modifier = Modifier.size(19.dp)
-                            )
-                        }
+    if (showTeamBattleOutstandingScreen) {
+        TeamBattleOutstandingScreen(
+            uiState = teamBattleState,
+            activeSlotTurnSeconds = turnSecondsLeft,
+            onSwapOrder = teamBattleController::swapTeamAOrder,
+            onLockLineup = teamBattleController::lockTeamALineup,
+            onAddPointA = { slotNum ->
+                teamBattleController.addPointA(slotNum)
+            },
+            onAddPointB = { slotNum ->
+                teamBattleController.addPointB(slotNum)
+            },
+            onRecordWinA = { slotNum ->
+                teamBattleController.recordSlotResult(slotNumber = slotNum, scoreA = 1, scoreB = 0)
+            },
+            onRecordWinB = { slotNum ->
+                teamBattleController.recordSlotResult(slotNumber = slotNum, scoreA = 0, scoreB = 1)
+            },
+            onRefreshStatus = {
+                teamBattleController.refreshBattleStatus()
+            },
+            onResetBattle = {
+                val score = CompetitionEngine.calculateSkillScore(state.stats, state.bestStreak)
+                val div = CompetitionEngine.resolveDivision(score)
+                teamBattleController.startNewTeamBattle(
+                    division = div,
+                    localNickname = playerName,
+                    localSkillScore = score
+                )
+            },
+            onBack = { showTeamBattleOutstandingScreen = false }
+        )
+        return
+    }
 
-                        DropdownMenu(
-                            expanded = showCompetitionMenu,
-                            onDismissRequest = { showCompetitionMenu = false }
-                        ) {
-                            DropdownMenuItem(
-                                text = { Text("Kompetisi Grup (1/2 Liga)") },
-                                leadingIcon = {
-                                    Icon(
-                                        imageVector = Icons.Default.EmojiEvents,
-                                        contentDescription = null
-                                    )
-                                },
-                                onClick = {
-                                    showCompetitionMenu = false
-                                    showGroupCompetitionDialog = true
-                                }
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Team Battle (5v5)") },
-                                leadingIcon = {
-                                    Icon(
-                                        imageVector = Icons.Default.Groups,
-                                        contentDescription = null
-                                    )
-                                },
-                                onClick = {
-                                    showCompetitionMenu = false
-                                    val score = CompetitionEngine.calculateSkillScore(
-                                        state.stats,
-                                        state.bestStreak
-                                    )
-                                    val div = CompetitionEngine.resolveDivision(score)
-                                    teamBattleController.startNewTeamBattle(
-                                        division = div,
-                                        localNickname = playerName,
-                                        localSkillScore = score
-                                    )
-                                    showTeamBattleDialog = true
-                                }
-                            )
-                        }
-                    }
-
-                    IconButton(
-                        onClick = { isMuted = !isMuted },
-                        modifier = Modifier.size(34.dp)
-                    ) {
-                        Icon(
-                            imageVector = if (isMuted) {
-                                Icons.AutoMirrored.Filled.VolumeOff
-                            } else {
-                                Icons.AutoMirrored.Filled.VolumeUp
-                            },
-                            contentDescription = if (isMuted) "Nyalakan suara" else "Bisukan suara",
-                            modifier = Modifier.size(19.dp)
-                        )
-                    }
-                    IconButton(
-                        onClick = { showStats = true },
-                        modifier = Modifier.size(34.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Info,
-                            contentDescription = "Statistik",
-                            modifier = Modifier.size(19.dp)
-                        )
-                    }
-                    IconButton(
-                        onClick = { vm.newGame() },
-                        modifier = Modifier.size(34.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Refresh,
-                            contentDescription = "Restart",
-                            modifier = Modifier.size(19.dp)
-                        )
-                    }
-                }
-            )
-        }
-    ) { padding ->
+    Scaffold { padding ->
         Column(
             modifier = Modifier
                 .padding(padding)
+                .statusBarsPadding()
                 .fillMaxSize()
                 .padding(horizontal = 8.dp, vertical = 4.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+            verticalArrangement = Arrangement.spacedBy(5.dp)
         ) {
-            state.onlineStatusMessage?.let { status ->
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 4.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = status,
-                        style = MaterialTheme.typography.labelSmall,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f)
-                    )
-                    if (state.gameMode == GameMode.ONLINE_DUAL) {
-                        TextButton(
-                            onClick = { showOnlineDialog = true },
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                            modifier = Modifier.height(24.dp)
-                        ) {
-                            Text(
-                                text = state.roomCode ?: "Atur Room",
-                                style = MaterialTheme.typography.labelSmall
-                            )
-                        }
+            CompactTopBar(
+                activeMenu = activeMenu,
+                isSingleDeviceActive = isSingleDeviceActive,
+                isMultiplayerCompetitionActive = isMultiplayerCompetitionActive,
+                roomCode = activeRoomCode,
+                onToggleSingleDevice = {
+                    activeMenu = if (activeMenu == ActiveToolbarMenu.SINGLE_DEVICE) {
+                        ActiveToolbarMenu.NONE
+                    } else {
+                        ActiveToolbarMenu.SINGLE_DEVICE
                     }
+                },
+                onToggleMultiplayerCompetition = {
+                    activeMenu = if (activeMenu == ActiveToolbarMenu.MULTIPLAYER_COMPETITION) {
+                        ActiveToolbarMenu.NONE
+                    } else {
+                        ActiveToolbarMenu.MULTIPLAYER_COMPETITION
+                    }
+                },
+                onDismissMenu = { activeMenu = ActiveToolbarMenu.NONE },
+                onSelectHierarchyOption = ::requestHierarchySelection,
+                onOpenOutstanding = {
+                    activeMenu = ActiveToolbarMenu.NONE
+                    ensureTeamBattleInitialized()
+                    showTeamBattleOutstandingScreen = true
+                },
+                onOpenOnlineRoom = {
+                    activeMenu = ActiveToolbarMenu.NONE
+                    showOnlineDialog = true
+                },
+                isMuted = isMuted,
+                onToggleMute = { isMuted = !isMuted },
+                onOpenStats = { showStats = true },
+                onRestart = {
+                    turnResetKey++
+                    vm.newGame()
                 }
-            }
-
-            val formattedTurnCountdown = String.format(Locale.US, "00:%02d", turnSecondsLeft)
+            )
 
             CompactScoreStrip(
                 isSinglePlayer = state.isSinglePlayer,
@@ -347,18 +389,52 @@ fun GameScreen(
                 isPlayer2Active = state.currentPlayer == 1 && !state.isGameOver,
                 pairsLeft = state.pairsLeft,
                 currentStreak = state.currentStreak,
+                turnSecondsLeft = turnSecondsLeft,
                 formattedTime = state.formattedTime,
                 isGameOver = state.isGameOver
             )
 
             GameBoard(
                 state = state,
-                onCardClick = vm::onCardClicked,
+                onCardClick = { idx ->
+                    vm.onCardClicked(idx)
+                },
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
             )
         }
+    }
+
+    val currentPending = pendingSwitch
+    if (currentPending != null) {
+        AlertDialog(
+            onDismissRequest = { pendingSwitch = null },
+            title = { Text("Ganti Mode atau Matriks?") },
+            text = {
+                Text(
+                    "Permainan saat ini (${state.boardSize.label}) akan dimulai ulang ke ukuran ${currentPending.cols} x ${currentPending.rows}."
+                )
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingSwitch = null }) {
+                    Text("Batal")
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        executeHierarchySelection(
+                            action = currentPending.action,
+                            cols = currentPending.cols,
+                            rows = currentPending.rows
+                        )
+                    }
+                ) {
+                    Text("Lanjutkan")
+                }
+            }
+        )
     }
 
     if (showGroupCompetitionDialog) {
@@ -377,39 +453,17 @@ fun GameScreen(
         )
     }
 
-    if (showTeamBattleDialog) {
-        TeamBattleDialog(
-            uiState = teamBattleState,
-            onSwapOrder = teamBattleController::swapTeamAOrder,
-            onLockLineup = teamBattleController::lockTeamALineup,
-            onRecordWinA = { slotNum ->
-                teamBattleController.recordSlotResult(slotNumber = slotNum, scoreA = 1, scoreB = 0)
-            },
-            onRecordWinB = { slotNum ->
-                teamBattleController.recordSlotResult(slotNumber = slotNum, scoreA = 0, scoreB = 1)
-            },
-            onResetBattle = {
-                val score = CompetitionEngine.calculateSkillScore(state.stats, state.bestStreak)
-                val div = CompetitionEngine.resolveDivision(score)
-                teamBattleController.startNewTeamBattle(
-                    division = div,
-                    localNickname = playerName,
-                    localSkillScore = score
-                )
-            },
-            onDismiss = { showTeamBattleDialog = false }
-        )
-    }
-
     if (showOnlineDialog) {
         OnlineRoomDialog(
             currentRoomCode = state.roomCode,
             isConnecting = state.isConnectingOnline,
             statusMessage = state.onlineStatusMessage,
             onCreateRoom = {
+                turnResetKey++
                 vm.createOnlineRoom(state.boardSize)
             },
             onJoinRoom = { roomInput ->
+                turnResetKey++
                 vm.joinOnlineRoom(roomInput)
                 showOnlineDialog = false
             },
@@ -432,6 +486,7 @@ fun GameScreen(
             onUpdateNickname = vm::updateNickname,
             onPlayAgain = {
                 showLeaderboardDialog = false
+                turnResetKey++
                 vm.playAgain()
             },
             onOk = {
@@ -456,15 +511,412 @@ fun GameScreen(
             onDismissRequest = {},
             title = { Text(result) },
             text = { Text(detail) },
-            confirmButton = { Button(onClick = { vm.newGame() }) { Text("Main Lagi") } }
+            confirmButton = {
+                Button(
+                    onClick = {
+                        turnResetKey++
+                        vm.newGame()
+                    }
+                ) {
+                    Text("Main Lagi")
+                }
+            }
         )
+    }
+}
+
+@Composable
+private fun CompactTopBar(
+    activeMenu: ActiveToolbarMenu,
+    isSingleDeviceActive: Boolean,
+    isMultiplayerCompetitionActive: Boolean,
+    roomCode: String?,
+    onToggleSingleDevice: () -> Unit,
+    onToggleMultiplayerCompetition: () -> Unit,
+    onDismissMenu: () -> Unit,
+    onSelectHierarchyOption: (action: HierarchySubAction, cols: Int, rows: Int) -> Unit,
+    onOpenOutstanding: () -> Unit,
+    onOpenOnlineRoom: () -> Unit,
+    isMuted: Boolean,
+    onToggleMute: () -> Unit,
+    onOpenStats: () -> Unit,
+    onRestart: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(32.dp)
+            .padding(horizontal = 2.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = "MemoryBlock",
+            fontSize = 14.sp,
+            lineHeight = 16.sp,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis
+        )
+
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            // 1. Tombol Single Device
+            Box {
+                ToolbarIconTile(
+                    selected = activeMenu == ActiveToolbarMenu.SINGLE_DEVICE,
+                    highlighted = isSingleDeviceActive,
+                    contentDescription = "Single Device",
+                    onClick = onToggleSingleDevice,
+                    modifier = Modifier.size(30.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Smartphone,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+
+                if (activeMenu == ActiveToolbarMenu.SINGLE_DEVICE) {
+                    DropdownMenu(
+                        expanded = true,
+                        onDismissRequest = onDismissMenu,
+                        modifier = Modifier.widthIn(min = 240.dp)
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = MaterialTheme.colorScheme.secondaryContainer
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Smartphone,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = "SINGLE DEVICE",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
+
+                            GridChoiceGroup(
+                                title = "single player",
+                                sizes = MATRIX_OPTIONS,
+                                onPick = { c, r ->
+                                    onSelectHierarchyOption(HierarchySubAction.SINGLE_PLAYER, c, r)
+                                }
+                            )
+
+                            GridChoiceGroup(
+                                title = "dual player",
+                                sizes = MATRIX_OPTIONS,
+                                onPick = { c, r ->
+                                    onSelectHierarchyOption(HierarchySubAction.DUAL_PLAYER, c, r)
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+
+            // 2. Tombol Gabungan Multiplayer + Piala (tanpa duplikasi)
+            Box {
+                ToolbarIconTile(
+                    selected = activeMenu == ActiveToolbarMenu.MULTIPLAYER_COMPETITION,
+                    highlighted = isMultiplayerCompetitionActive,
+                    showStatusDot = !roomCode.isNullOrBlank(),
+                    contentDescription = "Multiplayer & Kompetisi",
+                    onClick = onToggleMultiplayerCompetition,
+                    modifier = Modifier
+                        .width(42.dp)
+                        .height(30.dp)
+                ) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Groups,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Icon(
+                            imageVector = Icons.Default.EmojiEvents,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(14.dp)
+                        )
+                    }
+                }
+
+                if (activeMenu == ActiveToolbarMenu.MULTIPLAYER_COMPETITION) {
+                    DropdownMenu(
+                        expanded = true,
+                        onDismissRequest = onDismissMenu,
+                        modifier = Modifier.widthIn(min = 255.dp)
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = MaterialTheme.colorScheme.primaryContainer
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Groups,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Icon(
+                                        imageVector = Icons.Default.EmojiEvents,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(13.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = "MULTIPLAYER & COMPETITION",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
+
+                            GridChoiceGroup(
+                                title = "dual player online",
+                                sizes = MATRIX_OPTIONS,
+                                onPick = { c, r ->
+                                    onSelectHierarchyOption(HierarchySubAction.DUAL_PLAYER_ONLINE, c, r)
+                                }
+                            )
+
+                            GridChoiceGroup(
+                                title = "Competition",
+                                sizes = MATRIX_OPTIONS,
+                                onPick = { c, r ->
+                                    onSelectHierarchyOption(HierarchySubAction.COMPETITION, c, r)
+                                }
+                            )
+
+                            GridChoiceGroup(
+                                title = "Team Battle",
+                                sizes = MATRIX_OPTIONS,
+                                onPick = { c, r ->
+                                    onSelectHierarchyOption(HierarchySubAction.TEAM_BATTLE, c, r)
+                                }
+                            )
+
+                            HorizontalDivider()
+
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable(onClick = onOpenOutstanding)
+                                    .padding(vertical = 6.dp, horizontal = 2.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Leaderboard,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = "Outstanding Position (5v5)",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+
+                            if (roomCode != null) {
+                                TextButton(
+                                    onClick = onOpenOnlineRoom,
+                                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
+                                    modifier = Modifier.height(28.dp)
+                                ) {
+                                    Text(
+                                        text = "Atur Room ($roomCode)",
+                                        style = MaterialTheme.typography.labelSmall
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 3. Tombol Suara
+            ToolbarIconTile(
+                selected = false,
+                highlighted = false,
+                contentDescription = if (isMuted) "Nyalakan suara" else "Bisukan suara",
+                onClick = onToggleMute,
+                modifier = Modifier.size(30.dp)
+            ) {
+                Icon(
+                    imageVector = if (isMuted) {
+                        Icons.AutoMirrored.Filled.VolumeOff
+                    } else {
+                        Icons.AutoMirrored.Filled.VolumeUp
+                    },
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+
+            // 4. Tombol Info / Statistik
+            ToolbarIconTile(
+                selected = false,
+                highlighted = false,
+                contentDescription = "Statistik",
+                onClick = onOpenStats,
+                modifier = Modifier.size(30.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Info,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+
+            // 5. Tombol Restart
+            ToolbarIconTile(
+                selected = false,
+                highlighted = false,
+                contentDescription = "Restart",
+                onClick = onRestart,
+                modifier = Modifier.size(30.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Refresh,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ToolbarIconTile(
+    selected: Boolean,
+    highlighted: Boolean,
+    contentDescription: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    showStatusDot: Boolean = false,
+    content: @Composable () -> Unit
+) {
+    val shape = RoundedCornerShape(9.dp)
+    val bgColor = when {
+        selected -> MaterialTheme.colorScheme.secondaryContainer
+        highlighted -> MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f)
+        else -> MaterialTheme.colorScheme.surface
+    }
+    val borderColor = when {
+        selected || highlighted -> MaterialTheme.colorScheme.primary
+        else -> MaterialTheme.colorScheme.outline
+    }
+
+    Box(modifier = modifier) {
+        Surface(
+            shape = shape,
+            color = bgColor,
+            border = BorderStroke(if (selected || highlighted) 1.25.dp else 1.dp, borderColor),
+            modifier = Modifier
+                .fillMaxSize()
+                .clip(shape)
+                .clickable(onClick = onClick)
+        ) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier.fillMaxSize()
+            ) {
+                content()
+            }
+        }
+
+        if (showStatusDot) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(2.dp)
+                    .size(6.dp)
+                    .clip(CircleShape)
+                    .background(Color(0xFF2E7D32))
+            )
+        }
+    }
+}
+
+@Composable
+private fun GridChoiceGroup(
+    title: String,
+    sizes: List<Pair<Int, Int>>,
+    onPick: (cols: Int, rows: Int) -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurface
+        )
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            sizes.forEach { (cols, rows) ->
+                OutlinedButton(
+                    onClick = { onPick(cols, rows) },
+                    shape = RoundedCornerShape(8.dp),
+                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(30.dp)
+                ) {
+                    Text(
+                        text = "$cols x $rows",
+                        style = MaterialTheme.typography.labelSmall,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
+            }
+        }
     }
 }
 
 private class StreakSoundPlayer {
     private val sampleRate = 22050
 
-    // Do (C5), Re (D5), Mi (E5), Fa (F5), Sol (G5), La (A5), Si (B5), Do' (C6)
     private val scaleNotesHz = listOf(
         523.25,
         587.33,
@@ -486,7 +938,7 @@ private class StreakSoundPlayer {
         playTone(freqHz = 220.0, durationMs = 180, amplitude = 0.22)
     }
 
-    private fun playTone(freqHz: Double, durationMs: Int, amplitude: Double) {
+    private suspend fun playTone(freqHz: Double, durationMs: Int, amplitude: Double) {
         val numSamples = ((sampleRate * durationMs) / 1000.0).toInt().coerceAtLeast(1)
         val samples = ShortArray(numSamples)
         val fadeSamples = (numSamples * 0.15f).toInt().coerceAtLeast(1)
@@ -525,11 +977,17 @@ private class StreakSoundPlayer {
         try {
             track.write(samples, 0, samples.size)
             track.play()
-            Thread.sleep((durationMs + 25).toLong())
+            delay((durationMs + 25).toLong())
         } finally {
-            track.stop()
-            track.release()
+            runCatching {
+                track.stop()
+                track.release()
+            }
         }
+    }
+
+    fun release() {
+        // AudioTrack dilepas per pemutaran di blok finally
     }
 }
 
@@ -542,15 +1000,18 @@ private fun CompactScoreStrip(
     isPlayer2Active: Boolean,
     pairsLeft: Int,
     currentStreak: Int,
+    turnSecondsLeft: Int,
     formattedTime: String,
     isGameOver: Boolean
 ) {
+    val isLowTime = !isGameOver && turnSecondsLeft <= 5
+    val turnLabel = String.format(Locale.US, "%02ds", turnSecondsLeft.coerceAtLeast(0))
     val turnText = when {
         isGameOver -> "Selesai • $formattedTime"
-        isSinglePlayer -> "Single • Sisa $pairsLeft • $formattedTime"
-        isPlayer1Active -> "Giliran P1 • Sisa $pairsLeft • $formattedTime"
-        isPlayer2Active -> "Giliran P2 • Sisa $pairsLeft • $formattedTime"
-        else -> "Menunggu • $formattedTime"
+        isSinglePlayer -> "Single • $turnLabel • $formattedTime"
+        isPlayer1Active -> "P1 • $turnLabel • $formattedTime"
+        isPlayer2Active -> "P2 • $turnLabel • $formattedTime"
+        else -> "Sisa $pairsLeft • $formattedTime"
     }
 
     val p1 = player1Score.coerceAtLeast(0)
@@ -568,15 +1029,24 @@ private fun CompactScoreStrip(
     )
     val animatedRedFraction = (1f - animatedBlueFraction).coerceAtLeast(0f)
 
+    val timerBorderColor by animateColorAsState(
+        targetValue = if (isLowTime) Color(0xFFFF9800) else Color(0xFF2E2936),
+        label = "timerBarBorderColor"
+    )
+    val timerTextColor by animateColorAsState(
+        targetValue = if (isLowTime) Color(0xFFFFE082) else Color.White,
+        label = "timerBarTextColor"
+    )
+
     Surface(
-        shape = RoundedCornerShape(12.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        shape = RoundedCornerShape(8.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+        border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant),
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp),
+            verticalArrangement = Arrangement.spacedBy(3.dp)
         ) {
             if (isSinglePlayer) {
                 Row(
@@ -592,7 +1062,8 @@ private fun CompactScoreStrip(
                     )
                     Text(
                         text = "Sisa $pairsLeft • $formattedTime",
-                        style = MaterialTheme.typography.labelMedium,
+                        fontSize = 11.sp,
+                        lineHeight = 13.sp,
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1
                     )
@@ -601,13 +1072,13 @@ private fun CompactScoreStrip(
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Surface(
                         shape = CircleShape,
                         color = if (isPlayer1Active) Color(0xFF1C1F26) else Color.LightGray.copy(alpha = 0.6f),
-                        border = BorderStroke(1.5.dp, Color(0xFF1C1F26)),
-                        modifier = Modifier.size(11.dp)
+                        border = BorderStroke(1.dp, Color(0xFF1C1F26)),
+                        modifier = Modifier.size(8.dp)
                     ) {}
 
                     CompactPlayerBadge(
@@ -629,8 +1100,8 @@ private fun CompactScoreStrip(
                     Surface(
                         shape = CircleShape,
                         color = if (isPlayer2Active) Color(0xFFFBC02D) else Color.LightGray.copy(alpha = 0.6f),
-                        border = BorderStroke(1.5.dp, Color(0xFF5D4037)),
-                        modifier = Modifier.size(11.dp)
+                        border = BorderStroke(1.dp, Color(0xFF5D4037)),
+                        modifier = Modifier.size(8.dp)
                     ) {}
                 }
             }
@@ -638,10 +1109,14 @@ private fun CompactScoreStrip(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(22.dp)
+                    .height(15.dp)
                     .clip(CircleShape)
                     .background(Color(0xFF141118))
-                    .border(1.5.dp, Color(0xFF2E2936), CircleShape)
+                    .border(
+                        width = if (isLowTime) 1.5.dp else 1.dp,
+                        color = timerBorderColor,
+                        shape = CircleShape
+                    )
             ) {
                 if (isSinglePlayer) {
                     Box(
@@ -701,15 +1176,16 @@ private fun CompactScoreStrip(
 
                 Text(
                     text = turnText,
-                    color = Color.White,
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.Bold,
+                    color = timerTextColor,
+                    fontSize = 10.sp,
+                    lineHeight = 12.sp,
+                    fontWeight = if (isLowTime) FontWeight.ExtraBold else FontWeight.Bold,
                     fontStyle = FontStyle.Italic,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier
                         .align(Alignment.Center)
-                        .padding(horizontal = 48.dp)
+                        .padding(horizontal = 36.dp)
                 )
 
                 if (!isGameOver && currentStreak >= 2) {
@@ -718,15 +1194,16 @@ private fun CompactScoreStrip(
                         color = Color(0xFFFF9800),
                         modifier = Modifier
                             .align(Alignment.CenterEnd)
-                            .padding(end = 6.dp)
+                            .padding(end = 3.dp)
                     ) {
                         Text(
                             text = "${currentStreak}x",
                             color = Color.White,
-                            style = MaterialTheme.typography.labelSmall,
+                            fontSize = 9.sp,
+                            lineHeight = 11.sp,
                             fontWeight = FontWeight.Black,
                             maxLines = 1,
-                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
                         )
                     }
                 }
@@ -744,26 +1221,27 @@ private fun CompactPlayerBadge(
     modifier: Modifier = Modifier
 ) {
     Surface(
-        shape = RoundedCornerShape(9.dp),
+        shape = RoundedCornerShape(6.dp),
         color = if (isActive) color else color.copy(alpha = 0.68f),
         border = BorderStroke(
-            width = if (isActive) 1.5.dp else 1.dp,
+            width = if (isActive) 1.dp else 0.75.dp,
             color = if (isActive) Color.White else color.copy(alpha = 0.4f)
         ),
-        shadowElevation = if (isActive) 2.dp else 0.dp,
-        modifier = modifier.height(32.dp)
+        shadowElevation = if (isActive) 1.dp else 0.dp,
+        modifier = modifier.height(20.dp)
     ) {
         Row(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 10.dp),
+                .padding(horizontal = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Text(
                 text = label,
                 color = Color.White,
-                style = MaterialTheme.typography.labelLarge,
+                fontSize = 11.sp,
+                lineHeight = 13.sp,
                 fontWeight = FontWeight.ExtraBold,
                 fontStyle = FontStyle.Italic,
                 maxLines = 1
@@ -771,128 +1249,12 @@ private fun CompactPlayerBadge(
             Text(
                 text = score.toString().padStart(2, '0'),
                 color = Color.White,
-                style = MaterialTheme.typography.titleSmall,
+                fontSize = 11.sp,
+                lineHeight = 13.sp,
                 fontWeight = FontWeight.Black,
                 fontStyle = FontStyle.Italic,
                 maxLines = 1
             )
-        }
-    }
-}
-
-@Composable
-private fun ModeToolbarMenu(
-    currentMode: GameMode,
-    onSelectMode: (GameMode) -> Unit
-) {
-    var expanded by remember { mutableStateOf(false) }
-    val currentLabel = when (currentMode) {
-        GameMode.TUTORIAL_SINGLE -> "Single Player"
-        GameMode.LOCAL_DUAL -> "Dual Player"
-        GameMode.ONLINE_DUAL -> "Online"
-    }
-
-    Box {
-        Surface(
-            onClick = { expanded = true },
-            shape = RoundedCornerShape(9.dp),
-            color = Color(0xFFEAE2F8),
-            border = BorderStroke(1.dp, Color(0xFFD2C4EC)),
-            modifier = Modifier.height(28.dp)
-        ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 7.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(2.dp)
-            ) {
-                Text(
-                    text = currentLabel,
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = Color(0xFF2B1E4A),
-                    maxLines = 1,
-                    softWrap = false,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Icon(
-                    imageVector = Icons.Default.ArrowDropDown,
-                    contentDescription = "Pilih mode",
-                    tint = Color(0xFF4A347A),
-                    modifier = Modifier.size(15.dp)
-                )
-            }
-        }
-
-        DropdownMenu(
-            expanded = expanded,
-            onDismissRequest = { expanded = false }
-        ) {
-            GameMode.entries.forEach { mode ->
-                val label = when (mode) {
-                    GameMode.TUTORIAL_SINGLE -> "Single Player"
-                    GameMode.LOCAL_DUAL -> "Dual Player"
-                    GameMode.ONLINE_DUAL -> "Online"
-                }
-                DropdownMenuItem(
-                    text = { Text(label) },
-                    onClick = {
-                        expanded = false
-                        onSelectMode(mode)
-                    }
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun SizeMenu(
-    current: BoardSize,
-    onSelect: (BoardSize) -> Unit
-) {
-    var open by remember { mutableStateOf(false) }
-    Box {
-        Surface(
-            onClick = { open = true },
-            shape = RoundedCornerShape(9.dp),
-            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.75f),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-            modifier = Modifier.height(28.dp)
-        ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 7.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(2.dp)
-            ) {
-                Text(
-                    text = current.label,
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    softWrap = false
-                )
-                Icon(
-                    imageVector = Icons.Default.ArrowDropDown,
-                    contentDescription = "Pilih ukuran papan",
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(15.dp)
-                )
-            }
-        }
-        DropdownMenu(
-            expanded = open,
-            onDismissRequest = { open = false }
-        ) {
-            BoardSize.entries.forEach { sizeOption ->
-                DropdownMenuItem(
-                    text = { Text("Papan ${sizeOption.label}") },
-                    onClick = {
-                        open = false
-                        onSelect(sizeOption)
-                    }
-                )
-            }
         }
     }
 }

@@ -19,9 +19,9 @@ enum class GameMode(val title: String, val subtitle: String) {
 }
 
 enum class BoardSize(val label: String, val columns: Int, val rows: Int) {
-    S4X6("4x6", 4, 6),
-    S5X8("5x8", 5, 8),
-    S6X10("6x10", 6, 10);
+    S6X6("6x6", 6, 6),
+    S6X7("6x7", 6, 7),
+    S6X8("6x8", 6, 8);
 
     val totalCards get() = columns * rows
     val totalPairs get() = totalCards / 2
@@ -138,7 +138,7 @@ fun formatElapsedTime(seconds: Int): String {
 
 data class GameUiState(
     val gameMode: GameMode = GameMode.LOCAL_DUAL,
-    val boardSize: BoardSize = BoardSize.S4X6,
+    val boardSize: BoardSize = BoardSize.S6X6,
     val cards: List<MemoryCard> = emptyList(),
     val currentPlayer: Int = 0,
     val scores: List<Int> = listOf(0, 0),

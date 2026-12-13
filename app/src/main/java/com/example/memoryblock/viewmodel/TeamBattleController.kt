@@ -173,4 +173,71 @@ class TeamBattleController {
             )
         }
     }
+
+    fun addPointA(slotNumber: Int) {
+        _state.update { cur ->
+            val match = cur.match ?: return@update cur
+            val bothLocked = match.teamA.isLineupLocked && match.teamB.isLineupLocked
+            if (!bothLocked) {
+                return@update cur.copy(statusMessage = "Kunci lineup kedua regu terlebih dahulu sebelum menambah poin.")
+            }
+
+            val updatedSlots: List<ParallelDuelSlot> = match.slots.map { slot ->
+                if (slot.slotNumber == slotNumber && !slot.isCompleted) {
+                    val currentA = slot.teamAScore ?: 0
+                    slot.copy(teamAScore = currentA + 1)
+                } else {
+                    slot
+                }
+            }
+
+            val updatedMatch = match.copy(slots = updatedSlots)
+            cur.copy(
+                match = updatedMatch,
+                statusMessage = "Poin Regu Alpha bertambah pada Partai #$slotNumber."
+            )
+        }
+    }
+
+    fun addPointB(slotNumber: Int) {
+        _state.update { cur ->
+            val match = cur.match ?: return@update cur
+            val bothLocked = match.teamA.isLineupLocked && match.teamB.isLineupLocked
+            if (!bothLocked) {
+                return@update cur.copy(statusMessage = "Kunci lineup kedua regu terlebih dahulu sebelum menambah poin.")
+            }
+
+            val updatedSlots: List<ParallelDuelSlot> = match.slots.map { slot ->
+                if (slot.slotNumber == slotNumber && !slot.isCompleted) {
+                    val currentB = slot.teamBScore ?: 0
+                    slot.copy(teamBScore = currentB + 1)
+                } else {
+                    slot
+                }
+            }
+
+            val updatedMatch = match.copy(slots = updatedSlots)
+            cur.copy(
+                match = updatedMatch,
+                statusMessage = "Poin Regu Beta bertambah pada Partai #$slotNumber."
+            )
+        }
+    }
+
+    fun refreshBattleStatus() {
+        _state.update { cur ->
+            val match = cur.match ?: return@update cur
+            val wonA = match.teamAWonSlots
+            val wonB = match.teamBWonSlots
+            val completedCount = match.slots.count { it.isCompleted }
+
+            val summaryMsg = when (match.winningTeamSide) {
+                "A" -> "Status diperbarui: ${match.teamA.teamName} mengamankan seri ($wonA-$wonB) • $completedCount/5 slot selesai."
+                "B" -> "Status diperbarui: ${match.teamB.teamName} mengamankan seri ($wonB-$wonA) • $completedCount/5 slot selesai."
+                else -> "Status diperbarui: Skor seri $wonA-$wonB • $completedCount/5 slot selesai."
+            }
+
+            cur.copy(statusMessage = summaryMsg)
+        }
+    }
 }

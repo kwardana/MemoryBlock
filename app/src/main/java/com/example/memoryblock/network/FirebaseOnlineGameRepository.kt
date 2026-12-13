@@ -142,7 +142,7 @@ class FirebaseOnlineGameRepository(
 
     private fun DataSnapshot.toOnlineRoomState(fallbackCode: String): OnlineRoomState {
         val sizeName = child("boardSize").getValue(String::class.java)
-        val parsedSize = BoardSize.entries.firstOrNull { it.name == sizeName } ?: BoardSize.S4X6
+        val parsedSize = BoardSize.entries.firstOrNull { it.name == sizeName } ?: BoardSize.S6X6
 
         val currentPlayerVal = child("currentPlayer").getValue(Int::class.java) ?: 0
         val p0Score = child("scores").child("0").getValue(Int::class.java) ?: 0

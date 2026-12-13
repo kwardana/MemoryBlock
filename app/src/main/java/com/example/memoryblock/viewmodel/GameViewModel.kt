@@ -61,14 +61,13 @@ class GameViewModel(
                 }
             }
         }
-        newGame(mode = GameMode.LOCAL_DUAL, size = BoardSize.S4X6)
+        newGame(mode = GameMode.LOCAL_DUAL, size = BoardSize.S6X6)
     }
 
     fun onTurnTimeout() {
         val cur = _state.value
         if (cur.isGameOver) return
 
-        // Tutup kartu yang mungkin baru terbuka 1 buah
         val closedCards = cur.cards.map { card ->
             if (card.isFaceUp && !card.isMatched) card.copy(isFaceUp = false) else card
         }
@@ -121,6 +120,20 @@ class GameViewModel(
             }
         }
         newGame(mode = mode, size = _state.value.boardSize)
+    }
+
+    fun startHierarchyGame(mode: GameMode, size: BoardSize) {
+        if (mode != GameMode.ONLINE_DUAL) {
+            val activeRoom = _state.value.roomCode
+            roomObserverJob?.cancel()
+            _state.update { it.copy(roomCode = null, onlineStatusMessage = null) }
+            if (!activeRoom.isNullOrBlank()) {
+                viewModelScope.launch {
+                    onlineRepository?.leaveRoom(activeRoom)
+                }
+            }
+        }
+        newGame(size = size, mode = mode)
     }
 
     fun newGame(

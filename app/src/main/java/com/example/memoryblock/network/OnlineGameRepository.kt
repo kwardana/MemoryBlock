@@ -6,7 +6,7 @@ import kotlinx.coroutines.flow.Flow
 
 data class OnlineRoomState(
     val roomCode: String = "",
-    val boardSize: BoardSize = BoardSize.S4X6,
+    val boardSize: BoardSize = BoardSize.S6X6,
     val cards: List<MemoryCard> = emptyList(),
     val currentPlayer: Int = 0,
     val scores: List<Int> = listOf(0, 0),
