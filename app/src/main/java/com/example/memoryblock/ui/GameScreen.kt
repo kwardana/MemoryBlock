@@ -1,14 +1,8 @@
 package com.example.memoryblock.ui
 
 import android.app.Application
-import android.media.AudioAttributes
-import android.media.AudioFormat
-import android.media.AudioTrack
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -16,7 +10,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -41,10 +34,8 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -60,14 +51,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -78,23 +65,18 @@ import com.example.memoryblock.model.BoardSize
 import com.example.memoryblock.model.CompetitionEngine
 import com.example.memoryblock.model.GameEvent
 import com.example.memoryblock.model.GameMode
-import com.example.memoryblock.model.PlayerStats
+import com.example.memoryblock.ui.components.CompactScoreStrip
 import com.example.memoryblock.ui.components.GameBoard
 import com.example.memoryblock.ui.components.GroupCompetitionDialog
 import com.example.memoryblock.ui.components.LeaderboardDialog
+import com.example.memoryblock.ui.components.OnlineRoomDialog
+import com.example.memoryblock.ui.components.StatsDialog
 import com.example.memoryblock.ui.components.TeamBattleOutstandingScreen
-import com.example.memoryblock.ui.theme.Player1Color
-import com.example.memoryblock.ui.theme.Player2Color
 import com.example.memoryblock.viewmodel.GameViewModel
 import com.example.memoryblock.viewmodel.GameViewModelFactory
 import com.example.memoryblock.viewmodel.GroupCompetitionController
 import com.example.memoryblock.viewmodel.TeamBattleController
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.withContext
-import java.util.Locale
-import kotlin.math.PI
-import kotlin.math.sin
 
 private enum class ActiveToolbarMenu {
     NONE,
@@ -298,6 +280,28 @@ fun GameScreen(
         }
     }
 
+    // 1. Timer giliran hanya berjalan saat layar papan utama aktif & game belum selesai
+    LaunchedEffect(
+        state.currentPlayer,
+        state.isGameOver,
+        state.boardSize,
+        showTeamBattleOutstandingScreen,
+        turnResetKey
+    ) {
+        if (state.isGameOver || showTeamBattleOutstandingScreen) return@LaunchedEffect
+
+        turnSecondsLeft = turnLimitSeconds
+        while (turnSecondsLeft > 0) {
+            delay(1000L)
+            turnSecondsLeft = (turnSecondsLeft - 1).coerceAtLeast(0)
+        }
+
+        if (!state.isGameOver && !showTeamBattleOutstandingScreen) {
+            vm.onTurnTimeout()
+            turnResetKey++
+        }
+    }
+
     if (showTeamBattleOutstandingScreen) {
         TeamBattleOutstandingScreen(
             uiState = teamBattleState,
@@ -381,8 +385,10 @@ fun GameScreen(
                 }
             )
 
+            val effectiveSinglePlayer = state.gameMode == GameMode.TUTORIAL_SINGLE || state.isSinglePlayer
+
             CompactScoreStrip(
-                isSinglePlayer = state.isSinglePlayer,
+                isSinglePlayer = effectiveSinglePlayer,
                 player1Score = state.scores.getOrElse(0) { 0 },
                 player2Score = state.scores.getOrElse(1) { 0 },
                 isPlayer1Active = state.currentPlayer == 0 && !state.isGameOver,
@@ -565,7 +571,6 @@ private fun CompactTopBar(
             horizontalArrangement = Arrangement.spacedBy(5.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            // 1. Tombol Single Device
             Box {
                 ToolbarIconTile(
                     selected = activeMenu == ActiveToolbarMenu.SINGLE_DEVICE,
@@ -634,7 +639,6 @@ private fun CompactTopBar(
                 }
             }
 
-            // 2. Tombol Gabungan Multiplayer + Piala (tanpa duplikasi)
             Box {
                 ToolbarIconTile(
                     selected = activeMenu == ActiveToolbarMenu.MULTIPLAYER_COMPETITION,
@@ -769,7 +773,6 @@ private fun CompactTopBar(
                 }
             }
 
-            // 3. Tombol Suara
             ToolbarIconTile(
                 selected = false,
                 highlighted = false,
@@ -789,7 +792,6 @@ private fun CompactTopBar(
                 )
             }
 
-            // 4. Tombol Info / Statistik
             ToolbarIconTile(
                 selected = false,
                 highlighted = false,
@@ -805,7 +807,6 @@ private fun CompactTopBar(
                 )
             }
 
-            // 5. Tombol Restart
             ToolbarIconTile(
                 selected = false,
                 highlighted = false,
@@ -912,452 +913,4 @@ private fun GridChoiceGroup(
             }
         }
     }
-}
-
-private class StreakSoundPlayer {
-    private val sampleRate = 22050
-
-    private val scaleNotesHz = listOf(
-        523.25,
-        587.33,
-        659.25,
-        698.46,
-        783.99,
-        880.00,
-        987.77,
-        1046.50
-    )
-
-    suspend fun playMatchStreak(streak: Int) = withContext(Dispatchers.Default) {
-        val noteIndex = (streak.coerceAtLeast(1) - 1).coerceIn(0, scaleNotesHz.lastIndex)
-        val freq = scaleNotesHz[noteIndex]
-        playTone(freqHz = freq, durationMs = 155, amplitude = 0.28)
-    }
-
-    suspend fun playMismatch() = withContext(Dispatchers.Default) {
-        playTone(freqHz = 220.0, durationMs = 180, amplitude = 0.22)
-    }
-
-    private suspend fun playTone(freqHz: Double, durationMs: Int, amplitude: Double) {
-        val numSamples = ((sampleRate * durationMs) / 1000.0).toInt().coerceAtLeast(1)
-        val samples = ShortArray(numSamples)
-        val fadeSamples = (numSamples * 0.15f).toInt().coerceAtLeast(1)
-
-        for (i in 0 until numSamples) {
-            val angle = 2.0 * PI * i * freqHz / sampleRate
-            val envelope = when {
-                i < fadeSamples -> i.toDouble() / fadeSamples.toDouble()
-                i > numSamples - fadeSamples -> (numSamples - i).toDouble() / fadeSamples.toDouble()
-                else -> 1.0
-            }
-            val value = sin(angle) * amplitude * envelope
-            samples[i] = (value * Short.MAX_VALUE).toInt()
-                .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
-                .toShort()
-        }
-
-        val track = AudioTrack.Builder()
-            .setAudioAttributes(
-                AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_GAME)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                    .build()
-            )
-            .setAudioFormat(
-                AudioFormat.Builder()
-                    .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                    .setSampleRate(sampleRate)
-                    .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
-                    .build()
-            )
-            .setBufferSizeInBytes(samples.size * Short.SIZE_BYTES)
-            .setTransferMode(AudioTrack.MODE_STATIC)
-            .build()
-
-        try {
-            track.write(samples, 0, samples.size)
-            track.play()
-            delay((durationMs + 25).toLong())
-        } finally {
-            runCatching {
-                track.stop()
-                track.release()
-            }
-        }
-    }
-
-    fun release() {
-        // AudioTrack dilepas per pemutaran di blok finally
-    }
-}
-
-@Composable
-private fun CompactScoreStrip(
-    isSinglePlayer: Boolean,
-    player1Score: Int,
-    player2Score: Int,
-    isPlayer1Active: Boolean,
-    isPlayer2Active: Boolean,
-    pairsLeft: Int,
-    currentStreak: Int,
-    turnSecondsLeft: Int,
-    formattedTime: String,
-    isGameOver: Boolean
-) {
-    val isLowTime = !isGameOver && turnSecondsLeft <= 5
-    val turnLabel = String.format(Locale.US, "%02ds", turnSecondsLeft.coerceAtLeast(0))
-    val turnText = when {
-        isGameOver -> "Selesai • $formattedTime"
-        isSinglePlayer -> "Single • $turnLabel • $formattedTime"
-        isPlayer1Active -> "P1 • $turnLabel • $formattedTime"
-        isPlayer2Active -> "P2 • $turnLabel • $formattedTime"
-        else -> "Sisa $pairsLeft • $formattedTime"
-    }
-
-    val p1 = player1Score.coerceAtLeast(0)
-    val p2 = player2Score.coerceAtLeast(0)
-    val totalScore = p1 + p2
-
-    val targetBlueFraction = when {
-        totalScore == 0 -> 0.5f
-        else -> p1.toFloat() / totalScore.toFloat()
-    }.coerceIn(0f, 1f)
-
-    val animatedBlueFraction by animateFloatAsState(
-        targetValue = targetBlueFraction,
-        label = "scoreBarBlueFraction"
-    )
-    val animatedRedFraction = (1f - animatedBlueFraction).coerceAtLeast(0f)
-
-    val timerBorderColor by animateColorAsState(
-        targetValue = if (isLowTime) Color(0xFFFF9800) else Color(0xFF2E2936),
-        label = "timerBarBorderColor"
-    )
-    val timerTextColor by animateColorAsState(
-        targetValue = if (isLowTime) Color(0xFFFFE082) else Color.White,
-        label = "timerBarTextColor"
-    )
-
-    Surface(
-        shape = RoundedCornerShape(8.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-        border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Column(
-            modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp),
-            verticalArrangement = Arrangement.spacedBy(3.dp)
-        ) {
-            if (isSinglePlayer) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    CompactPlayerBadge(
-                        label = "P1",
-                        score = p1,
-                        isActive = !isGameOver,
-                        color = Player1Color
-                    )
-                    Text(
-                        text = "Sisa $pairsLeft • $formattedTime",
-                        fontSize = 11.sp,
-                        lineHeight = 13.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1
-                    )
-                }
-            } else {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Surface(
-                        shape = CircleShape,
-                        color = if (isPlayer1Active) Color(0xFF1C1F26) else Color.LightGray.copy(alpha = 0.6f),
-                        border = BorderStroke(1.dp, Color(0xFF1C1F26)),
-                        modifier = Modifier.size(8.dp)
-                    ) {}
-
-                    CompactPlayerBadge(
-                        label = "P1",
-                        score = p1,
-                        isActive = isPlayer1Active,
-                        color = Player1Color,
-                        modifier = Modifier.weight(1f)
-                    )
-
-                    CompactPlayerBadge(
-                        label = "P2",
-                        score = p2,
-                        isActive = isPlayer2Active,
-                        color = Player2Color,
-                        modifier = Modifier.weight(1f)
-                    )
-
-                    Surface(
-                        shape = CircleShape,
-                        color = if (isPlayer2Active) Color(0xFFFBC02D) else Color.LightGray.copy(alpha = 0.6f),
-                        border = BorderStroke(1.dp, Color(0xFF5D4037)),
-                        modifier = Modifier.size(8.dp)
-                    ) {}
-                }
-            }
-
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(15.dp)
-                    .clip(CircleShape)
-                    .background(Color(0xFF141118))
-                    .border(
-                        width = if (isLowTime) 1.5.dp else 1.dp,
-                        color = timerBorderColor,
-                        shape = CircleShape
-                    )
-            ) {
-                if (isSinglePlayer) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(Player1Color)
-                    )
-                } else if (totalScore == 0) {
-                    Row(modifier = Modifier.fillMaxSize()) {
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxHeight()
-                                .background(Player1Color.copy(alpha = 0.55f))
-                        )
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxHeight()
-                                .background(Player2Color.copy(alpha = 0.55f))
-                        )
-                    }
-                } else {
-                    Row(modifier = Modifier.fillMaxSize()) {
-                        if (animatedBlueFraction > 0.001f) {
-                            Box(
-                                modifier = Modifier
-                                    .weight(animatedBlueFraction)
-                                    .fillMaxHeight()
-                                    .background(
-                                        Brush.horizontalGradient(
-                                            colors = listOf(
-                                                Player1Color.copy(alpha = 0.88f),
-                                                Player1Color
-                                            )
-                                        )
-                                    )
-                            )
-                        }
-                        if (animatedRedFraction > 0.001f) {
-                            Box(
-                                modifier = Modifier
-                                    .weight(animatedRedFraction)
-                                    .fillMaxHeight()
-                                    .background(
-                                        Brush.horizontalGradient(
-                                            colors = listOf(
-                                                Player2Color,
-                                                Player2Color.copy(alpha = 0.88f)
-                                            )
-                                        )
-                                    )
-                            )
-                        }
-                    }
-                }
-
-                Text(
-                    text = turnText,
-                    color = timerTextColor,
-                    fontSize = 10.sp,
-                    lineHeight = 12.sp,
-                    fontWeight = if (isLowTime) FontWeight.ExtraBold else FontWeight.Bold,
-                    fontStyle = FontStyle.Italic,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier
-                        .align(Alignment.Center)
-                        .padding(horizontal = 36.dp)
-                )
-
-                if (!isGameOver && currentStreak >= 2) {
-                    Surface(
-                        shape = CircleShape,
-                        color = Color(0xFFFF9800),
-                        modifier = Modifier
-                            .align(Alignment.CenterEnd)
-                            .padding(end = 3.dp)
-                    ) {
-                        Text(
-                            text = "${currentStreak}x",
-                            color = Color.White,
-                            fontSize = 9.sp,
-                            lineHeight = 11.sp,
-                            fontWeight = FontWeight.Black,
-                            maxLines = 1,
-                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun CompactPlayerBadge(
-    label: String,
-    score: Int,
-    isActive: Boolean,
-    color: Color,
-    modifier: Modifier = Modifier
-) {
-    Surface(
-        shape = RoundedCornerShape(6.dp),
-        color = if (isActive) color else color.copy(alpha = 0.68f),
-        border = BorderStroke(
-            width = if (isActive) 1.dp else 0.75.dp,
-            color = if (isActive) Color.White else color.copy(alpha = 0.4f)
-        ),
-        shadowElevation = if (isActive) 1.dp else 0.dp,
-        modifier = modifier.height(20.dp)
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Text(
-                text = label,
-                color = Color.White,
-                fontSize = 11.sp,
-                lineHeight = 13.sp,
-                fontWeight = FontWeight.ExtraBold,
-                fontStyle = FontStyle.Italic,
-                maxLines = 1
-            )
-            Text(
-                text = score.toString().padStart(2, '0'),
-                color = Color.White,
-                fontSize = 11.sp,
-                lineHeight = 13.sp,
-                fontWeight = FontWeight.Black,
-                fontStyle = FontStyle.Italic,
-                maxLines = 1
-            )
-        }
-    }
-}
-
-@Composable
-private fun OnlineRoomDialog(
-    currentRoomCode: String?,
-    isConnecting: Boolean,
-    statusMessage: String?,
-    onCreateRoom: () -> Unit,
-    onJoinRoom: (String) -> Unit,
-    onDismiss: () -> Unit
-) {
-    val clipboard = LocalClipboardManager.current
-    var copied by remember(currentRoomCode) { mutableStateOf(false) }
-    var inputCode by remember(currentRoomCode) { mutableStateOf(currentRoomCode ?: "") }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Multiplayer Online") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("Buat room baru atau masukkan kode room untuk bermain dengan P2 lewat internet.")
-                OutlinedTextField(
-                    value = inputCode,
-                    onValueChange = { inputCode = it.uppercase() },
-                    label = { Text("Kode Room") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                if (!currentRoomCode.isNullOrBlank()) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "Room aktif: $currentRoomCode",
-                            fontWeight = FontWeight.Bold,
-                            style = MaterialTheme.typography.bodyMedium
-                        )
-                        TextButton(
-                            onClick = {
-                                clipboard.setText(AnnotatedString(currentRoomCode))
-                                copied = true
-                            },
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
-                        ) {
-                            Text(if (copied) "Tersalin" else "Salin Kode")
-                        }
-                    }
-                }
-                if (!statusMessage.isNullOrBlank()) {
-                    Text(statusMessage, style = MaterialTheme.typography.bodySmall)
-                }
-                if (isConnecting) {
-                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                }
-            }
-        },
-        dismissButton = {
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                TextButton(onClick = onDismiss) { Text("Tutup") }
-                TextButton(onClick = onCreateRoom, enabled = !isConnecting) { Text("Buat Room") }
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = { onJoinRoom(inputCode) },
-                enabled = !isConnecting && inputCode.isNotBlank()
-            ) {
-                Text("Gabung")
-            }
-        }
-    )
-}
-
-@Composable
-private fun StatsDialog(
-    stats: PlayerStats,
-    onReset: () -> Unit,
-    onDismiss: () -> Unit
-) {
-    val p1Rate = String.format(Locale.US, "%.1f%%", stats.player1WinRate)
-    val p2Rate = String.format(Locale.US, "%.1f%%", stats.player2WinRate)
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Statistik Permainan") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Total pertandingan: ${stats.totalGames}", fontWeight = FontWeight.SemiBold)
-                HorizontalDivider()
-                Text("P1 menang: ${stats.player1Wins} ($p1Rate)")
-                Text("P2 menang: ${stats.player2Wins} ($p2Rate)")
-                Text("Seri: ${stats.draws}")
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onReset) { Text("Reset") }
-        },
-        confirmButton = {
-            Button(onClick = onDismiss) { Text("Tutup") }
-        }
-    )
 }

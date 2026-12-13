@@ -21,7 +21,8 @@ enum class GameMode(val title: String, val subtitle: String) {
 enum class BoardSize(val label: String, val columns: Int, val rows: Int) {
     S6X6("6x6", 6, 6),
     S6X7("6x7", 6, 7),
-    S6X8("6x8", 6, 8);
+    S6X8("6x8", 6, 8),
+    S6X9("6x9", 6, 9);
 
     val totalCards get() = columns * rows
     val totalPairs get() = totalCards / 2
